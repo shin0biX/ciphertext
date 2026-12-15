@@ -608,6 +608,19 @@ export function PadWorkspace({
     [tabs]
   );
 
+  const handleReorderTab = useCallback((sourceId: string, targetId: string) => {
+    setTabs((prev) => {
+      const from = prev.findIndex((t) => t.id === sourceId);
+      const to = prev.findIndex((t) => t.id === targetId);
+      if (from === -1 || to === -1 || from === to) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+    setDirty(true);
+  }, []);
+
   const handleDeleteTab = useCallback(
     (tabId: string) => {
       const idx = tabs.findIndex((t) => t.id === tabId);
@@ -1600,6 +1613,7 @@ export function PadWorkspace({
           onRenameTab={handleRenameTab}
           onDuplicateTab={handleDuplicateTab}
           onDeleteTab={handleDeleteTab}
+          onReorderTab={handleReorderTab}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseMobile={() => setMobileSidebarOpen(false)}

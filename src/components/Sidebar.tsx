@@ -29,6 +29,7 @@ interface SidebarProps {
   onRenameTab: (id: string, title: string) => void;
   onDuplicateTab: (id: string) => void;
   onDeleteTab: (id: string) => void;
+  onReorderTab: (sourceId: string, targetId: string) => void;
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
   onCloseMobile: () => void;
@@ -64,6 +65,7 @@ export function Sidebar({
   onRenameTab,
   onDuplicateTab,
   onDeleteTab,
+  onReorderTab,
   onOpenSettings,
   onOpenShortcuts,
   onCloseMobile,
@@ -72,6 +74,8 @@ export function Sidebar({
 }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     tabId: string;
     x: number;
@@ -264,14 +268,47 @@ export function Sidebar({
                 <div
                   key={tab.id}
                   role="listitem"
+                  draggable={!isRenaming}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     openContextAt(tab.id, e.clientX, e.clientY);
+                  }}
+                  onDragStart={(e) => {
+                    if (isRenaming) return;
+                    setDraggingId(tab.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', tab.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!draggingId || draggingId === tab.id) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverId !== tab.id) setDragOverId(tab.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverId === tab.id) setDragOverId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const sourceId = draggingId ?? e.dataTransfer.getData('text/plain');
+                    if (sourceId && sourceId !== tab.id) {
+                      onReorderTab(sourceId, tab.id);
+                    }
+                    setDraggingId(null);
+                    setDragOverId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingId(null);
+                    setDragOverId(null);
                   }}
                   className={`group relative rounded-md px-2.5 py-2 transition-colors duration-150 ${
                     isActive
                       ? 'bg-[var(--surface)] shadow-xs ring-1 ring-[var(--border)]'
                       : 'hover:bg-[var(--surface-hover)]/70'
+                  } ${draggingId === tab.id ? 'opacity-50' : ''} ${
+                    dragOverId === tab.id && draggingId !== tab.id
+                      ? 'ring-2 ring-[var(--accent)]'
+                      : ''
                   }`}
                 >
                   {isActive && (
