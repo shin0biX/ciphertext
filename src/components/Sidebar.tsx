@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatNotePreview } from '../lib/formatter';
 import type { NoteTab } from '../lib/types';
 
 interface SidebarProps {
@@ -45,15 +46,6 @@ function formatShortTime(ts: number): string {
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
-
-function getPreviewSnippet(content: string): string {
-  const cleaned = content
-    .replace(/^---[\s\S]*?---\s*/m, '')
-    .replace(/^[#>*`\-\s[\]x]+/gm, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned || 'No additional text';
 }
 
 export function Sidebar({
@@ -278,7 +270,7 @@ export function Sidebar({
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-[11.5px] text-[var(--fg-muted)]">
-                          {getPreviewSnippet(tab.content)}
+                          {formatNotePreview(tab.content)}
                         </p>
                       </button>
 

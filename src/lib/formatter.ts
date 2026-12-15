@@ -225,3 +225,81 @@ export function formatObsidianNote(raw: string): string {
 
   return out.join('\n');
 }
+
+/**
+ * Produces a clean plain-text preview snippet for sidebar note lists by stripping
+ * Obsidian/Markdown syntax, YAML frontmatter, table borders, and math delimiters.
+ */
+export function formatNotePreview(content: string): string {
+  if (!content) return 'No additional text';
+
+  // Strip YAML frontmatter strictly at the very start of the note
+  const withoutFrontmatter = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
+
+  const lines = withoutFrontmatter.split(/\r?\n/);
+  const parts: string[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    // Skip fenced code markers (```ts, ~~~)
+    if (/^(`{3,}|~{3,})/.test(trimmed)) continue;
+
+    // Skip horizontal rules (---, ***, ___)
+    if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) continue;
+
+    // Skip Markdown table alignment/separator lines (| --- | :---: | ---: |)
+    if (/^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(trimmed)) continue;
+
+    // Skip standalone $$ math block delimiter lines
+    if (trimmed === '$$') continue;
+
+    let line = trimmed;
+
+    // Strip Obsidian callout markers: > [!warning] Title -> Title
+    line = line.replace(/^>\s*\[![a-zA-Z0-9_-]+\][+-]?\s*/, '');
+
+    // Strip blockquote, heading, checklist, and list prefixes
+    line = line.replace(/^(?:>\s*)+/, '');
+    line = line.replace(/^#{1,6}\s+/, '');
+    line = line.replace(/^[-*•◦▪]\s+\[[ xX]\]\s*/, '');
+    line = line.replace(/^[-*•◦▪]\s+/, '');
+    line = line.replace(/^\d+[.)]\s+/, '');
+
+    // Unwrap links, images, and WikiLinks before splitting table pipes
+    line = line.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1');
+    line = line.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+    line = line.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2');
+    line = line.replace(/\[\[([^\]]+)\]\]/g, '$1');
+
+    // Convert Markdown table pipes to subtle separators
+    if (line.includes('|') && (/^\|/.test(line) || /\|$/.test(line))) {
+      line = line
+        .replace(/^\|+|\|+$/g, '')
+        .split('|')
+        .map((cell) => cell.trim())
+        .filter(Boolean)
+        .join(' · ');
+    }
+
+    // Unwrap inline formatting & math markers
+    line = line.replace(/==([^=]+)==/g, '$1');
+    line = line.replace(/\*\*([^*]+)\*\*/g, '$1');
+    line = line.replace(/__([^_]+)__/g, '$1');
+    line = line.replace(/~~([^~]+)~~/g, '$1');
+    line = line.replace(/`([^`]+)`/g, '$1');
+    line = line.replace(/(?<!\\)\$\$([^$]+)\$\$/g, '$1');
+    line = line.replace(/(?<!\\)\$([^$]+)\$/g, '$1');
+    line = line.replace(/\\text\{([^}]*)\}/g, '$1');
+
+    const normalized = line.replace(/\s+/g, ' ').trim();
+    if (normalized) {
+      parts.push(normalized);
+      if (parts.join(' ').length >= 140) break;
+    }
+  }
+
+  const snippet = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return snippet || 'No additional text';
+}

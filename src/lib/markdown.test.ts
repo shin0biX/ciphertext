@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatNotePreview,
   formatObsidianNote,
   looksLikeObsidianOrMarkdown,
   toggleLinePrefix,
@@ -105,5 +106,25 @@ describe('Obsidian Markdown renderer & formatter', () => {
     expect(html).toContain('ms per frame');
     expect(html).toContain('$5 and $10.');
     expect(html).toContain('$$not_math$$');
+  });
+
+  it('strips tables, frontmatter, and Obsidian syntax from sidebar previews', () => {
+    const tableAndObsidian = [
+      '---',
+      'title: Lecture 1',
+      '---',
+      '# Lecture 1',
+      '| Layer | Name | Purpose |',
+      '| --- | --- | --- |',
+      '| 5 (Top) | **Application** | ==User interface== [[Ref|Docs]] |',
+    ].join('\n');
+
+    const preview = formatNotePreview(tableAndObsidian);
+    expect(preview).not.toContain('---');
+    expect(preview).not.toContain('**');
+    expect(preview).not.toContain('==');
+    expect(preview).not.toContain('[[');
+    expect(preview).toContain('Layer · Name · Purpose');
+    expect(preview).toContain('5 (Top) · Application · User interface Docs');
   });
 });
