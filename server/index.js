@@ -132,8 +132,13 @@ export function createApp({
       if (errMsg) {
         return res.status(400).json({ error: 'VALIDATION_ERROR', message: errMsg });
       }
-      const expectedVersion =
-        typeof req.body.expectedVersion === 'number' ? req.body.expectedVersion : undefined;
+      if (!Number.isInteger(req.body.expectedVersion) || req.body.expectedVersion < 1) {
+        return res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'expectedVersion is required for updates.',
+        });
+      }
+      const expectedVersion = req.body.expectedVersion;
       const updated = store.update({
         slug,
         salt: req.body.salt,

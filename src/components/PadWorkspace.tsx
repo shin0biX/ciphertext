@@ -73,8 +73,10 @@ function loadShortcuts(): ShortcutConfig {
     const raw = window.localStorage.getItem('cipherpad:shortcuts');
     if (!raw) return DEFAULT_SHORTCUTS;
     const parsed = JSON.parse(raw) as Partial<ShortcutConfig>;
+    // Legacy value: Mod+B was removed because it conflicts with editor bold.
+    const savedToggle = parsed.toggleSidebar === 'Mod+B' ? '' : parsed.toggleSidebar;
     return {
-      toggleSidebar: parsed.toggleSidebar || DEFAULT_SHORTCUTS.toggleSidebar,
+      toggleSidebar: savedToggle || DEFAULT_SHORTCUTS.toggleSidebar,
       searchNotes: parsed.searchNotes || DEFAULT_SHORTCUTS.searchNotes,
       newNote: parsed.newNote || DEFAULT_SHORTCUTS.newNote,
     };
@@ -208,11 +210,32 @@ export function PadWorkspace({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [conflictOpen, setConflictOpen] = useState(false);
+  const [conflictCurrentVersion, setConflictCurrentVersion] = useState<number | null>(null);
   const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
 
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const savingRef = useRef(false);
+  const timeoutsRef = useRef<Set<number>>(new Set());
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timeoutsRef.current.delete(id);
+      fn();
+    }, ms);
+    timeoutsRef.current.add(id);
+    return id;
+  }, []);
+
+  // Clear pending timers on unmount so no state updates run after teardown.
+  useEffect(() => {
+    const timers = timeoutsRef.current;
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
 
   // Record opt-in recent workspace when unlocked
   useEffect(() => {
@@ -289,12 +312,15 @@ export function PadWorkspace({
     [activeTab?.id, tabs]
   );
 
-  const showTempNotice = useCallback((msg: string) => {
-    setFormatNotice(msg);
-    window.setTimeout(() => {
-      setFormatNotice((curr) => (curr === msg ? null : curr));
-    }, 2400);
-  }, []);
+  const showTempNotice = useCallback(
+    (msg: string) => {
+      setFormatNotice(msg);
+      scheduleTimeout(() => {
+        setFormatNotice((curr) => (curr === msg ? null : curr));
+      }, 2400);
+    },
+    [scheduleTimeout]
+  );
 
   const performSave = useCallback(
     async (overrideExpectedVersion?: number) => {
@@ -303,7 +329,10 @@ export function PadWorkspace({
         setSetPasswordOpen(true);
         return;
       }
+      // Prevent overlapping saves from racing on the same expectedVersion.
+      if (savingRef.current) return;
 
+      savingRef.current = true;
       setSaving(true);
       setSaveError(null);
       try {
@@ -320,19 +349,21 @@ export function PadWorkspace({
         setLastUpdatedAt(res.updatedAt);
         setDirty(false);
         setJustSaved(true);
-        window.setTimeout(() => setJustSaved(false), 1800);
+        scheduleTimeout(() => setJustSaved(false), 1800);
         onUpdatedPad(res.version, res.updatedAt);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
+          setConflictCurrentVersion(err.currentVersion ?? null);
           setConflictOpen(true);
         } else {
           setSaveError(err instanceof Error ? err.message : 'Failed to save encrypted workspace.');
         }
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
-    [buildPayload, onUpdatedPad, sessionSecrets, slug, version]
+    [buildPayload, onUpdatedPad, scheduleTimeout, sessionSecrets, slug, version]
   );
 
   const performReload = useCallback(async () => {
@@ -343,7 +374,7 @@ export function PadWorkspace({
       if (outcome === 'reloaded') {
         setDirty(false);
         setReloadedNotice(true);
-        window.setTimeout(() => setReloadedNotice(false), 2200);
+        scheduleTimeout(() => setReloadedNotice(false), 2200);
       } else if (outcome === 'not_found' && !sessionSecrets) {
         setSaveError('No saved workspace exists at this URL on the server yet.');
       }
@@ -352,7 +383,7 @@ export function PadWorkspace({
     } finally {
       setReloading(false);
     }
-  }, [onReloadFromServer, sessionSecrets]);
+  }, [onReloadFromServer, scheduleTimeout, sessionSecrets]);
 
   const handleReloadClick = useCallback(() => {
     if (dirty) {
@@ -822,7 +853,7 @@ export function PadWorkspace({
     try {
       await navigator.clipboard.writeText(window.location.href);
       setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 1800);
+      scheduleTimeout(() => setCopiedUrl(false), 1800);
     } catch {
       // Ignore clipboard failures
     }
@@ -1671,7 +1702,6 @@ export function PadWorkspace({
                   className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[12px]"
                 >
                   <option value="Mod+\">Cmd/Ctrl + \</option>
-                  <option value="Mod+B">Cmd/Ctrl + B</option>
                   <option value="Alt+S">Alt + S</option>
                 </select>
               </div>
@@ -1880,32 +1910,9 @@ export function PadWorkspace({
             </button>
             <button
               type="button"
-              onClick={async () => {
+              onClick={() => {
                 setConflictOpen(false);
-                if (!sessionSecrets) return;
-                setSaving(true);
-                try {
-                  const payload = buildPayload();
-                  const { iv, ciphertext } = await encryptPadPayload(
-                    payload,
-                    sessionSecrets.encKey,
-                    slug
-                  );
-                  const res = await updatePad(slug, {
-                    salt: sessionSecrets.salt,
-                    iv,
-                    ciphertext,
-                    verifier: sessionSecrets.verifier,
-                  });
-                  setVersion(res.version);
-                  setLastUpdatedAt(res.updatedAt);
-                  setDirty(false);
-                  onUpdatedPad(res.version, res.updatedAt);
-                } catch (err) {
-                  setSaveError(err instanceof Error ? err.message : 'Overwrite failed.');
-                } finally {
-                  setSaving(false);
-                }
+                void performSave(conflictCurrentVersion ?? undefined);
               }}
               className="cursor-pointer rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >

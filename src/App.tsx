@@ -27,7 +27,13 @@ function createDefaultPayload(): PadPayload {
 function getSlugFromLocation(): string | null {
   const raw = window.location.pathname.replace(/^\/+|\/+$/g, '');
   if (!raw) return null;
-  const normalized = normalizeClientSlug(decodeURIComponent(raw));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return '__INVALID__';
+  }
+  const normalized = normalizeClientSlug(decoded);
   return isValidSlug(normalized) ? normalized : '__INVALID__';
 }
 

@@ -125,7 +125,10 @@ export function createPadStore(dbPath = path.join(process.cwd(), 'data', 'cipher
           throw new StorageError('UNAUTHORIZED', 'Invalid write verifier for this pad.', 403);
         }
 
-        if (typeof expectedVersion === 'number' && row.version !== expectedVersion) {
+        if (typeof expectedVersion !== 'number') {
+          throw new StorageError('VALIDATION_ERROR', 'expectedVersion is required for updates.', 400);
+        }
+        if (row.version !== expectedVersion) {
           throw new StorageError(
             'VERSION_CONFLICT',
             'This pad was updated elsewhere. Reload and merge your changes.',

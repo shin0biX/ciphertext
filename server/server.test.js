@@ -118,6 +118,19 @@ describe('CipherPad API', () => {
     });
     assert.equal(conflictRes.status, 409);
 
+    // 6b. Missing expectedVersion is rejected
+    const missingVersionRes = await fetch(`${baseUrl}/api/pads/${slug}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        salt: 'c2FsdDE=',
+        iv: 'aXYy',
+        ciphertext: 'Y2lwaGVydGV4dDI=',
+        verifier: 'dmVyaWZpZXIx',
+      }),
+    });
+    assert.equal(missingVersionRes.status, 400);
+
     // 7. Valid update + verifier rotation (password change)
     const updateRes = await fetch(`${baseUrl}/api/pads/${slug}`, {
       method: 'PUT',
