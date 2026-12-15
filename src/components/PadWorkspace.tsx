@@ -754,8 +754,8 @@ export function PadWorkspace({
 
   const handleCreateFirstEncryption = async (e: FormEvent) => {
     e.preventDefault();
-    if (newPadPassword.length < 4) {
-      setSetPasswordError('Use at least 4 characters.');
+    if (newPadPassword.length < 8) {
+      setSetPasswordError('Use at least 8 characters.');
       return;
     }
     if (newPadPassword !== newPadConfirm) {
@@ -794,8 +794,8 @@ export function PadWorkspace({
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
     if (!sessionSecrets) return;
-    if (nextPassword.length < 4) {
-      setChangePwError('Use at least 4 characters.');
+    if (nextPassword.length < 8) {
+      setChangePwError('Use at least 8 characters.');
       return;
     }
     if (nextPassword !== nextPasswordConfirm) {
@@ -1752,6 +1752,8 @@ export function PadWorkspace({
             value={newPadPassword}
             onChange={(e) => setNewPadPassword(e.target.value)}
             placeholder="Choose a strong password"
+            helperText="At least 8 characters. A longer passphrase is stronger."
+            minLength={8}
             autoComplete="new-password"
             autoFocus
           />
@@ -1810,6 +1812,8 @@ export function PadWorkspace({
             value={nextPassword}
             onChange={(e) => setNextPassword(e.target.value)}
             placeholder="Enter new password"
+            helperText="At least 8 characters. A longer passphrase is stronger."
+            minLength={8}
             autoComplete="new-password"
             autoFocus
           />

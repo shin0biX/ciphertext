@@ -5,6 +5,17 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createApp } from './index.js';
 
+const b64 = (bytes, fill) => Buffer.alloc(bytes, fill).toString('base64');
+const SALT = b64(16, 1);
+const SALT_2 = b64(16, 2);
+const IV_1 = b64(12, 3);
+const IV_2 = b64(12, 4);
+const VERIFIER_1 = b64(32, 5);
+const VERIFIER_2 = b64(32, 6);
+const WRONG_VERIFIER = b64(32, 7);
+const CIPHERTEXT_1 = Buffer.from('ciphertext-one').toString('base64');
+const CIPHERTEXT_2 = Buffer.from('ciphertext-two').toString('base64');
+
 describe('CipherPad API', () => {
   let app;
   let server;
@@ -35,6 +46,7 @@ describe('CipherPad API', () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /OK/);
+    assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'self'/);
   });
 
   it('rejects invalid and reserved slugs', async () => {
@@ -42,6 +54,32 @@ describe('CipherPad API', () => {
     assert.equal(res1.status, 400);
 
     const res2 = await fetch(`${baseUrl}/api/pads/-bad-slug/exists`);
+    assert.equal(res2.status, 400);
+  });
+
+  it('rejects malformed base64 and wrong key lengths', async () => {
+    const res = await fetch(`${baseUrl}/api/pads/bad-encoding`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        salt: 'not-base64!!',
+        iv: IV_1,
+        ciphertext: CIPHERTEXT_1,
+        verifier: VERIFIER_1,
+      }),
+    });
+    assert.equal(res.status, 400);
+
+    const res2 = await fetch(`${baseUrl}/api/pads/short-iv`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        salt: SALT,
+        iv: Buffer.from('short').toString('base64'),
+        ciphertext: CIPHERTEXT_1,
+        verifier: VERIFIER_1,
+      }),
+    });
     assert.equal(res2.status, 400);
   });
 
@@ -58,10 +96,10 @@ describe('CipherPad API', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        salt: 'c2FsdDE=',
-        iv: 'aXYx',
-        ciphertext: 'Y2lwaGVydGV4dDE=',
-        verifier: 'dmVyaWZpZXIx',
+        salt: SALT,
+        iv: IV_1,
+        ciphertext: CIPHERTEXT_1,
+        verifier: VERIFIER_1,
       }),
     });
     assert.equal(createRes.status, 201);
@@ -73,10 +111,10 @@ describe('CipherPad API', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        salt: 'c2FsdDE=',
-        iv: 'aXYx',
-        ciphertext: 'Y2lwaGVydGV4dDE=',
-        verifier: 'dmVyaWZpZXIx',
+        salt: SALT,
+        iv: IV_1,
+        ciphertext: CIPHERTEXT_1,
+        verifier: VERIFIER_1,
       }),
     });
     assert.equal(dupRes.status, 409);
@@ -86,7 +124,7 @@ describe('CipherPad API', () => {
     assert.equal(getRes.status, 200);
     const fetched = await getRes.json();
     assert.equal(fetched.exists, true);
-    assert.equal(fetched.ciphertext, 'Y2lwaGVydGV4dDE=');
+    assert.equal(fetched.ciphertext, CIPHERTEXT_1);
     assert.equal(fetched.verifier, undefined);
     assert.equal(fetched.verifier_hash, undefined);
 
@@ -95,10 +133,10 @@ describe('CipherPad API', () => {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        salt: 'c2FsdDE=',
-        iv: 'aXYy',
-        ciphertext: 'Y2lwaGVydGV4dDI=',
-        verifier: 'd3Jvbmc=',
+        salt: SALT,
+        iv: IV_2,
+        ciphertext: CIPHERTEXT_2,
+        verifier: WRONG_VERIFIER,
         expectedVersion: 1,
       }),
     });
@@ -109,10 +147,10 @@ describe('CipherPad API', () => {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        salt: 'c2FsdDE=',
-        iv: 'aXYy',
-        ciphertext: 'Y2lwaGVydGV4dDI=',
-        verifier: 'dmVyaWZpZXIx',
+        salt: SALT,
+        iv: IV_2,
+        ciphertext: CIPHERTEXT_2,
+        verifier: VERIFIER_1,
         expectedVersion: 99,
       }),
     });
@@ -123,10 +161,10 @@ describe('CipherPad API', () => {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        salt: 'c2FsdDE=',
-        iv: 'aXYy',
-        ciphertext: 'Y2lwaGVydGV4dDI=',
-        verifier: 'dmVyaWZpZXIx',
+        salt: SALT,
+        iv: IV_2,
+        ciphertext: CIPHERTEXT_2,
+        verifier: VERIFIER_1,
       }),
     });
     assert.equal(missingVersionRes.status, 400);
@@ -136,11 +174,11 @@ describe('CipherPad API', () => {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        salt: 'c2FsdDI=',
-        iv: 'aXYy',
-        ciphertext: 'Y2lwaGVydGV4dDI=',
-        verifier: 'dmVyaWZpZXIx',
-        newVerifier: 'dmVyaWZpZXIy',
+        salt: SALT_2,
+        iv: IV_2,
+        ciphertext: CIPHERTEXT_2,
+        verifier: VERIFIER_1,
+        newVerifier: VERIFIER_2,
         expectedVersion: 1,
       }),
     });
@@ -151,13 +189,21 @@ describe('CipherPad API', () => {
     // 8. Old verifier fails delete, new verifier succeeds
     const badDelRes = await fetch(`${baseUrl}/api/pads/${slug}`, {
       method: 'DELETE',
-      headers: { 'X-Pad-Verifier': 'dmVyaWZpZXIx' },
+      headers: { 'X-Pad-Verifier': VERIFIER_1 },
     });
     assert.equal(badDelRes.status, 403);
 
+    // 8b. Verifier in the request body is ignored
+    const bodyDelRes = await fetch(`${baseUrl}/api/pads/${slug}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verifier: VERIFIER_2 }),
+    });
+    assert.equal(bodyDelRes.status, 400);
+
     const goodDelRes = await fetch(`${baseUrl}/api/pads/${slug}`, {
       method: 'DELETE',
-      headers: { 'X-Pad-Verifier': 'dmVyaWZpZXIy' },
+      headers: { 'X-Pad-Verifier': VERIFIER_2 },
     });
     assert.equal(goodDelRes.status, 200);
 

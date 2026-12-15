@@ -31,6 +31,7 @@ Environment variables:
 - `PORT` (default `3001`)
 - `DB_PATH` (default `./data/cipherpad.db`)
 - `NODE_ENV=production` (enables API rate limiting)
+- `TRUST_PROXY=1` (trust `X-Forwarded-For`; enable only behind a reverse proxy)
 
 ## Tests
 

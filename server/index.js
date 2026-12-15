@@ -5,19 +5,35 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createPadStore, normalizeSlug, StorageError } from './storage.js';
 
+const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
+
 function isNonEmptyString(val, maxLen = 2_000_000) {
   return typeof val === 'string' && val.length > 0 && val.length <= maxLen;
+}
+
+function isBase64Bytes(val, byteLen = null, maxLen = 2_000_000) {
+  if (!isNonEmptyString(val, maxLen) || val.length % 4 !== 0 || !BASE64_REGEX.test(val)) {
+    return false;
+  }
+  const bytes = Buffer.from(val, 'base64');
+  return bytes.length > 0 && (byteLen === null || bytes.length === byteLen);
 }
 
 function validateEncryptedBody(body, requireNewVerifier = false) {
   if (!body || typeof body !== 'object') {
     return 'Request body must be a JSON object.';
   }
-  if (!isNonEmptyString(body.salt, 256)) return 'Invalid salt.';
-  if (!isNonEmptyString(body.iv, 256)) return 'Invalid IV.';
-  if (!isNonEmptyString(body.ciphertext, 2_000_000)) return 'Invalid or oversized ciphertext.';
-  if (!isNonEmptyString(body.verifier, 512)) return 'Invalid verifier.';
-  if (requireNewVerifier && body.newVerifier !== undefined && !isNonEmptyString(body.newVerifier, 512)) {
+  if (!isBase64Bytes(body.salt, 16, 256)) return 'Invalid salt.';
+  if (!isBase64Bytes(body.iv, 12, 256)) return 'Invalid IV.';
+  if (!isBase64Bytes(body.ciphertext, null, 2_000_000)) {
+    return 'Invalid or oversized ciphertext.';
+  }
+  if (!isBase64Bytes(body.verifier, 32, 512)) return 'Invalid verifier.';
+  if (
+    requireNewVerifier &&
+    body.newVerifier !== undefined &&
+    !isBase64Bytes(body.newVerifier, 32, 512)
+  ) {
     return 'Invalid newVerifier.';
   }
   return null;
@@ -27,16 +43,24 @@ export function createApp({
   dbPath = process.env.DB_PATH || path.join(process.cwd(), 'data', 'cipherpad.db'),
   distDir = path.join(process.cwd(), 'dist'),
   enableRateLimit = process.env.NODE_ENV === 'production',
+  trustProxy = process.env.TRUST_PROXY === '1',
 } = {}) {
   const app = express();
   const store = createPadStore(dbPath);
 
-  app.set('trust proxy', 1);
+  // Only trust X-Forwarded-For when the app really runs behind a reverse proxy.
+  if (trustProxy) {
+    app.set('trust proxy', 1);
+  }
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    );
     next();
   });
 
@@ -160,8 +184,8 @@ export function createApp({
       if (!slug) {
         return res.status(400).json({ error: 'INVALID_SLUG', message: 'Invalid pad URL.' });
       }
-      const verifier = req.get('X-Pad-Verifier') || req.body?.verifier;
-      if (!isNonEmptyString(verifier, 512)) {
+      const verifier = req.get('X-Pad-Verifier');
+      if (!isBase64Bytes(verifier, 32, 512)) {
         return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Missing verifier.' });
       }
       const result = store.remove({ slug, verifier });
