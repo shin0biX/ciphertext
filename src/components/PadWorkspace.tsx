@@ -85,6 +85,53 @@ function loadShortcuts(): ShortcutConfig {
   }
 }
 
+interface WorkspacePrefs {
+  writingFont: WritingFont;
+  fontSize: number;
+  fullWidth: boolean;
+  autoSave: boolean;
+  autoFormatPaste: boolean;
+  sidebarWidth: number;
+}
+
+const DEFAULT_PREFS: WorkspacePrefs = {
+  writingFont: 'sans',
+  fontSize: 16,
+  fullWidth: false,
+  autoSave: true,
+  autoFormatPaste: true,
+  sidebarWidth: 252,
+};
+
+function loadPrefs(): WorkspacePrefs {
+  try {
+    const raw = window.localStorage.getItem('cipherpad:prefs');
+    if (!raw) return DEFAULT_PREFS;
+    const p = JSON.parse(raw) as Partial<WorkspacePrefs>;
+    const font =
+      p.writingFont === 'serif' || p.writingFont === 'mono' || p.writingFont === 'sans'
+        ? p.writingFont
+        : DEFAULT_PREFS.writingFont;
+    return {
+      writingFont: font,
+      fontSize:
+        typeof p.fontSize === 'number' && p.fontSize >= 14 && p.fontSize <= 20
+          ? Math.round(p.fontSize)
+          : DEFAULT_PREFS.fontSize,
+      fullWidth: typeof p.fullWidth === 'boolean' ? p.fullWidth : DEFAULT_PREFS.fullWidth,
+      autoSave: typeof p.autoSave === 'boolean' ? p.autoSave : DEFAULT_PREFS.autoSave,
+      autoFormatPaste:
+        typeof p.autoFormatPaste === 'boolean' ? p.autoFormatPaste : DEFAULT_PREFS.autoFormatPaste,
+      sidebarWidth:
+        typeof p.sidebarWidth === 'number' && p.sidebarWidth >= 200 && p.sidebarWidth <= 380
+          ? Math.round(p.sidebarWidth)
+          : DEFAULT_PREFS.sidebarWidth,
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
 function matchesShortcut(e: KeyboardEvent, combo: string): boolean {
   const parts = combo.split('+').map((p) => p.trim().toLowerCase());
   const keyPart = parts[parts.length - 1];
@@ -166,14 +213,14 @@ export function PadWorkspace({
   // Shell & editor preferences
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(252);
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadPrefs().sidebarWidth);
   const [searchQuery, setSearchQuery] = useState('');
   const [mode, setMode] = useState<EditorMode>('edit');
-  const [writingFont, setWritingFont] = useState<WritingFont>('sans');
-  const [fontSize, setFontSize] = useState<number>(16);
-  const [fullWidth, setFullWidth] = useState(false);
-  const [autoSave, setAutoSave] = useState(true);
-  const [autoFormatPaste, setAutoFormatPaste] = useState(true);
+  const [writingFont, setWritingFont] = useState<WritingFont>(() => loadPrefs().writingFont);
+  const [fontSize, setFontSize] = useState<number>(() => loadPrefs().fontSize);
+  const [fullWidth, setFullWidth] = useState(() => loadPrefs().fullWidth);
+  const [autoSave, setAutoSave] = useState(() => loadPrefs().autoSave);
+  const [autoFormatPaste, setAutoFormatPaste] = useState(() => loadPrefs().autoFormatPaste);
   const [shortcuts, setShortcuts] = useState<ShortcutConfig>(loadShortcuts);
 
   // Contextual UI state
@@ -244,6 +291,18 @@ export function PadWorkspace({
     }
   }, [sessionSecrets, slug]);
 
+  // Persist editor and layout preferences across sessions
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'cipherpad:prefs',
+        JSON.stringify({ writingFont, fontSize, fullWidth, autoSave, autoFormatPaste, sidebarWidth })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [writingFont, fontSize, fullWidth, autoSave, autoFormatPaste, sidebarWidth]);
+
   // Network online/offline listeners
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -291,10 +350,19 @@ export function PadWorkspace({
     [tabs, activeTabId]
   );
 
+  // Debounce preview rendering so typing in split mode does not re-parse on every keypress.
+  const [previewContent, setPreviewContent] = useState(activeTab?.content ?? '');
+  useEffect(() => {
+    if (mode === 'edit') return;
+    const delay = (activeTab?.content.length ?? 0) > 20_000 ? 300 : 150;
+    const timer = window.setTimeout(() => setPreviewContent(activeTab?.content ?? ''), delay);
+    return () => window.clearTimeout(timer);
+  }, [activeTab?.content, mode]);
+
   const renderedMarkdown = useMemo(() => {
     if (mode === 'edit') return '';
-    return renderSafeMarkdown(activeTab?.content ?? '');
-  }, [mode, activeTab?.content]);
+    return renderSafeMarkdown(previewContent);
+  }, [mode, previewContent]);
 
   const stats = useMemo(() => {
     const text = activeTab?.content ?? '';
@@ -331,6 +399,8 @@ export function PadWorkspace({
       }
       // Prevent overlapping saves from racing on the same expectedVersion.
       if (savingRef.current) return;
+      // When offline, keep the draft dirty; auto-save retries once the connection returns.
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
       savingRef.current = true;
       setSaving(true);
@@ -558,6 +628,7 @@ export function PadWorkspace({
       !dirty ||
       !sessionSecrets ||
       isNew ||
+      !isOnline ||
       saving ||
       reloading ||
       conflictOpen ||
@@ -576,6 +647,7 @@ export function PadWorkspace({
     dirty,
     sessionSecrets,
     isNew,
+    isOnline,
     saving,
     reloading,
     conflictOpen,
@@ -1543,8 +1615,10 @@ export function PadWorkspace({
               <span className="hidden sm:inline">
                 {saving
                   ? 'Saving...'
-                  : dirty
-                    ? 'Unsaved changes'
+                  : dirty && !isOnline
+                    ? 'Will save when online'
+                    : dirty
+                      ? 'Unsaved changes'
                     : lastUpdatedAt
                       ? `Saved ${new Date(lastUpdatedAt).toLocaleTimeString([], {
                           hour: '2-digit',
