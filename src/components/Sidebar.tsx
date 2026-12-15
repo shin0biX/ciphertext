@@ -76,6 +76,28 @@ export function Sidebar({
     y: number;
   } | null>(null);
   const contextRef = useRef<HTMLDivElement>(null);
+  const previewCacheRef = useRef(new Map<string, { content: string; preview: string }>());
+
+  // Cache each note preview so unchanged notes are not re-formatted on every render.
+  const previews = useMemo(() => {
+    const cache = previewCacheRef.current;
+    const result = new Map<string, string>();
+    for (const tab of tabs) {
+      const hit = cache.get(tab.id);
+      if (hit && hit.content === tab.content) {
+        result.set(tab.id, hit.preview);
+      } else {
+        const preview = formatNotePreview(tab.content);
+        cache.set(tab.id, { content: tab.content, preview });
+        result.set(tab.id, preview);
+      }
+    }
+    const liveIds = new Set(tabs.map((t) => t.id));
+    for (const id of Array.from(cache.keys())) {
+      if (!liveIds.has(id)) cache.delete(id);
+    }
+    return result;
+  }, [tabs]);
 
   const filteredTabs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -270,7 +292,7 @@ export function Sidebar({
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-[11.5px] text-[var(--fg-muted)]">
-                          {formatNotePreview(tab.content)}
+                          {previews.get(tab.id) ?? formatNotePreview(tab.content)}
                         </p>
                       </button>
 

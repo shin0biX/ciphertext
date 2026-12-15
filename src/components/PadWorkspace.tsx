@@ -37,7 +37,6 @@ import {
   wrapSelection,
   type EditResult,
 } from '../lib/formatter';
-import { renderSafeMarkdown } from '../lib/markdown';
 import { recordRecentWorkspace } from '../lib/recent';
 import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -359,10 +358,23 @@ export function PadWorkspace({
     return () => window.clearTimeout(timer);
   }, [activeTab?.content, mode]);
 
+  // Load the markdown renderer (marked, DOMPurify, KaTeX) only when preview is needed.
+  const [renderer, setRenderer] = useState<((md: string) => string) | null>(null);
+  useEffect(() => {
+    if (mode === 'edit' || renderer) return;
+    let cancelled = false;
+    void import('../lib/markdown').then((mod) => {
+      if (!cancelled) setRenderer(() => mod.renderSafeMarkdown);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, renderer]);
+
   const renderedMarkdown = useMemo(() => {
-    if (mode === 'edit') return '';
-    return renderSafeMarkdown(previewContent);
-  }, [mode, previewContent]);
+    if (mode === 'edit' || !renderer) return '';
+    return renderer(previewContent);
+  }, [mode, previewContent, renderer]);
 
   const stats = useMemo(() => {
     const text = activeTab?.content ?? '';
@@ -1538,7 +1550,11 @@ export function PadWorkspace({
                         {activeTab.title || 'Untitled'}
                       </h1>
                     )}
-                    {activeTab.content.trim() ? (
+                    {!renderer ? (
+                      <p className="py-12 text-center text-[13px] text-[var(--fg-muted)]">
+                        Loading preview…
+                      </p>
+                    ) : activeTab.content.trim() ? (
                       <div
                         className={`prose-cipher ${
                           writingFont === 'serif'
