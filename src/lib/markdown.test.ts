@@ -128,6 +128,25 @@ describe('Obsidian Markdown renderer & formatter', () => {
     expect(preview).toContain('5 (Top) · Application · User interface Docs');
   });
 
+  it('strips dangerous links and raw HTML, and hardens task inputs and external links', () => {
+    const md = [
+      '[click](javascript:alert(1))',
+      '[data](data:text/html,<script>alert(1)</script>)',
+      '[away](//evil.example/phish)',
+      '<img src=x onerror=alert(1)>',
+      '<iframe src="https://evil.example"></iframe>',
+      '<input type="file">',
+    ].join('\n\n');
+    const html = renderSafeMarkdown(md);
+    expect(html).not.toMatch(/href="\s*(javascript|data|vbscript):/i);
+    expect(html).not.toContain('onerror');
+    expect(html).not.toContain('<iframe');
+    expect(html).not.toContain('type="file"');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('disabled=""');
+    expect(html).toMatch(/<a href="\/\/evil\.example\/phish"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+  });
+
   it('handles preview edge cases: mid-note rules, unclosed math blocks, nested lists, and empty notes', () => {
     expect(formatNotePreview('First\n---\nSecond')).toBe('First Second');
     expect(formatNotePreview('$$\nx^2 + y^2\n$$')).toBe('x^2 + y^2');

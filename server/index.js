@@ -57,10 +57,17 @@ export function createApp({
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     );
+    next();
+  });
+
+  // Encrypted pads and API responses must never be cached by browsers or proxies.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
     next();
   });
 
@@ -220,6 +227,9 @@ export function createApp({
         message: 'Encrypted pad exceeds the 2 MB limit.',
       });
     }
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'INVALID_JSON', message: 'Request body is not valid JSON.' });
+    }
     console.error(err);
     return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Unexpected server error.' });
   });
@@ -228,7 +238,7 @@ export function createApp({
   return app;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 3001);
   const app = createApp();
   const server = app.listen(port, () => {

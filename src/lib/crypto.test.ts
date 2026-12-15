@@ -53,6 +53,24 @@ describe('Zero-knowledge Web Crypto layer', () => {
     ).rejects.toThrow(DecryptionError);
   });
 
+  it('rejects decrypted payloads with invalid tab structure', async () => {
+    const salt = generateSalt();
+    const secrets = await derivePadSecrets('right-password', salt, 10_000);
+    const badPayloads = [
+      { version: 1, activeTabId: 't1', tabs: [{ id: 't1', title: 'Ok', content: 'x', updatedAt: 1 }, { id: 't2', title: 5, content: 'y', updatedAt: 2 }] },
+      { version: 1, activeTabId: 't1', tabs: [{ id: 't1', title: 'Ok', content: 'x', updatedAt: 'now' }] },
+      { version: 1, activeTabId: 'missing', tabs: [{ id: 't1', title: 'Ok', content: 'x', updatedAt: 1 }] },
+      { version: 1, activeTabId: 'dup', tabs: [{ id: 'dup', title: 'A', content: 'x', updatedAt: 1 }, { id: 'dup', title: 'B', content: 'y', updatedAt: 2 }] },
+    ] as unknown as PadPayload[];
+
+    for (const payload of badPayloads) {
+      const { iv, ciphertext } = await encryptPadPayload(payload, secrets.encKey, 'pad-alpha');
+      await expect(
+        decryptPadPayload(ciphertext, iv, secrets.encKey, 'pad-alpha')
+      ).rejects.toThrow(DecryptionError);
+    }
+  });
+
   it('normalizes and validates slugs cleanly', () => {
     expect(normalizeClientSlug(' My Notes! ')).toBe('my-notes');
     expect(isValidSlug('my-notes_1.0')).toBe(true);

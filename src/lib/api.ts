@@ -28,12 +28,12 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 export async function checkPadExists(slug: string): Promise<{ slug: string; exists: boolean }> {
-  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}/exists`);
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}/exists`, { cache: 'no-store' });
   return parseJson(res);
 }
 
 export async function fetchPad(slug: string): Promise<PadFetchResult> {
-  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`);
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, { cache: 'no-store' });
   return parseJson(res);
 }
 
@@ -43,6 +43,7 @@ export async function createPad(
 ): Promise<SavePadResponse> {
   const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, {
     method: 'POST',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -62,6 +63,7 @@ export async function updatePad(
 ): Promise<SavePadResponse> {
   const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, {
     method: 'PUT',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -71,6 +73,7 @@ export async function updatePad(
 export async function deletePad(slug: string, verifier: string): Promise<{ deleted: boolean }> {
   const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, {
     method: 'DELETE',
+    cache: 'no-store',
     headers: {
       'X-Pad-Verifier': verifier,
     },

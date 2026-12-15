@@ -122,6 +122,36 @@ export async function encryptPadPayload(
   };
 }
 
+const MAX_TABS = 200;
+const MAX_TITLE_LENGTH = 500;
+const MAX_CONTENT_LENGTH = 1_000_000;
+
+function isValidPayload(parsed: unknown): parsed is PadPayload {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const p = parsed as Record<string, unknown>;
+  if (
+    p.version !== 1 ||
+    !Array.isArray(p.tabs) ||
+    p.tabs.length === 0 ||
+    p.tabs.length > MAX_TABS
+  ) {
+    return false;
+  }
+  const ids = new Set<string>();
+  for (const item of p.tabs) {
+    if (!item || typeof item !== 'object') return false;
+    const tab = item as Record<string, unknown>;
+    if (typeof tab.id !== 'string' || !tab.id || tab.id.length > 100 || ids.has(tab.id)) {
+      return false;
+    }
+    if (typeof tab.title !== 'string' || tab.title.length > MAX_TITLE_LENGTH) return false;
+    if (typeof tab.content !== 'string' || tab.content.length > MAX_CONTENT_LENGTH) return false;
+    if (typeof tab.updatedAt !== 'number' || !Number.isFinite(tab.updatedAt)) return false;
+    ids.add(tab.id);
+  }
+  return typeof p.activeTabId === 'string' && ids.has(p.activeTabId);
+}
+
 export async function decryptPadPayload(
   ciphertextBase64: string,
   ivBase64: string,
@@ -141,13 +171,8 @@ export async function decryptPadPayload(
     );
 
     const json = new TextDecoder().decode(decrypted);
-    const parsed = JSON.parse(json) as PadPayload;
-    if (
-      !parsed ||
-      parsed.version !== 1 ||
-      !Array.isArray(parsed.tabs) ||
-      parsed.tabs.length === 0
-    ) {
+    const parsed: unknown = JSON.parse(json);
+    if (!isValidPayload(parsed)) {
       throw new DecryptionError('Decrypted payload has an invalid format.');
     }
     return parsed;

@@ -1029,6 +1029,7 @@ export function PadWorkspace({
       setVersion(res.version);
       setLastUpdatedAt(res.updatedAt);
       setDirty(false);
+      void clearDraft(slug);
       setChangePwOpen(false);
       setNextPassword('');
       setNextPasswordConfirm('');
@@ -1060,6 +1061,10 @@ export function PadWorkspace({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > 2_000_000) {
+      showTempNotice('Backup file is too large (2 MB max)');
+      return;
+    }
     let text: string;
     try {
       text = await file.text();

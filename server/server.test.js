@@ -48,6 +48,24 @@ describe('CipherPad API', () => {
     const html = await res.text();
     assert.match(html, /OK/);
     assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+    assert.match(res.headers.get('permissions-policy') ?? '', /camera=\(\)/);
+  });
+
+  it('marks API responses no-store and rejects malformed JSON with 400', async () => {
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.headers.get('cache-control'), 'no-store');
+
+    const padRes = await fetch(`${baseUrl}/api/pads/missing-pad`);
+    assert.equal(padRes.headers.get('cache-control'), 'no-store');
+
+    const badJsonRes = await fetch(`${baseUrl}/api/pads/bad-json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not json',
+    });
+    assert.equal(badJsonRes.status, 400);
+    const body = await badJsonRes.json();
+    assert.equal(body.error, 'INVALID_JSON');
   });
 
   it('normalizes slugs with the same rules the client validates', () => {

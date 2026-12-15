@@ -13,7 +13,13 @@ function makeUniqueId(seen: Set<string>): string {
  * Validates and normalizes an exported workspace backup (.json).
  * Returns null when the data is not a valid pad payload.
  */
+const MAX_BACKUP_CHARS = 2_000_000;
+const MAX_TABS = 500;
+const MAX_TITLE_LENGTH = 1_000;
+const MAX_CONTENT_LENGTH = 1_000_000;
+
 export function parseWorkspaceBackup(raw: string): PadPayload | null {
+  if (typeof raw !== 'string' || raw.length > MAX_BACKUP_CHARS) return null;
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -22,7 +28,12 @@ export function parseWorkspaceBackup(raw: string): PadPayload | null {
   }
   if (!data || typeof data !== 'object') return null;
   const record = data as Record<string, unknown>;
-  if (record.version !== 1 || !Array.isArray(record.tabs) || record.tabs.length === 0) {
+  if (
+    record.version !== 1 ||
+    !Array.isArray(record.tabs) ||
+    record.tabs.length === 0 ||
+    record.tabs.length > MAX_TABS
+  ) {
     return null;
   }
 
@@ -31,7 +42,14 @@ export function parseWorkspaceBackup(raw: string): PadPayload | null {
   for (const item of record.tabs) {
     if (!item || typeof item !== 'object') return null;
     const tab = item as Record<string, unknown>;
-    if (typeof tab.title !== 'string' || typeof tab.content !== 'string') return null;
+    if (
+      typeof tab.title !== 'string' ||
+      typeof tab.content !== 'string' ||
+      tab.title.length > MAX_TITLE_LENGTH ||
+      tab.content.length > MAX_CONTENT_LENGTH
+    ) {
+      return null;
+    }
     let id = typeof tab.id === 'string' && tab.id ? tab.id : makeUniqueId(seen);
     if (seen.has(id)) id = makeUniqueId(seen);
     seen.add(id);

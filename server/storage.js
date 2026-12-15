@@ -44,6 +44,12 @@ export function createPadStore(dbPath = path.join(process.cwd(), 'data', 'cipher
   const db = new DatabaseSync(dbPath);
   if (dbPath !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
+    // Keep the database readable only by the server user.
+    try {
+      fs.chmodSync(dbPath, 0o600);
+    } catch {
+      // Ignore chmod errors on filesystems that do not support it.
+    }
   }
   db.exec(`
     CREATE TABLE IF NOT EXISTS pads (

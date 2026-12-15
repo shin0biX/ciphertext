@@ -23,6 +23,32 @@ describe('Workspace backup parser', () => {
     expect(parseWorkspaceBackup(JSON.stringify({ version: 1, tabs: [{ title: 'x' }] }))).toBeNull();
   });
 
+  it('rejects oversized backups and oversized fields', () => {
+    expect(parseWorkspaceBackup(' '.repeat(2_000_001))).toBeNull();
+    expect(
+      parseWorkspaceBackup(
+        JSON.stringify({
+          version: 1,
+          tabs: [{ title: 'x', content: 'a'.repeat(1_000_001) }],
+        })
+      )
+    ).toBeNull();
+    expect(
+      parseWorkspaceBackup(
+        JSON.stringify({
+          version: 1,
+          tabs: [{ title: 'x'.repeat(1_001), content: 'a' }],
+        })
+      )
+    ).toBeNull();
+    const manyTabs = Array.from({ length: 501 }, (_, i) => ({
+      id: `t${i}`,
+      title: 'n',
+      content: '',
+    }));
+    expect(parseWorkspaceBackup(JSON.stringify({ version: 1, tabs: manyTabs }))).toBeNull();
+  });
+
   it('fixes duplicate ids, missing fields, and an invalid activeTabId', () => {
     const parsed = parseWorkspaceBackup(
       JSON.stringify({

@@ -254,7 +254,7 @@ obsidianMarked.use({
   renderer: {
     link({ href, title, tokens }) {
       const text = this.parser.parseInline(tokens);
-      const isExternal = /^https?:\/\//i.test(href);
+      const isExternal = /^(https?:\/\/|\/\/)/i.test(href);
       const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
       const extra = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
       return `<a href="${escapeHtml(href)}"${titleAttr}${extra}>${text}</a>`;
@@ -288,6 +288,21 @@ obsidianMarked.use({
       return `<div class="obsidian-callout" data-callout="${escapeHtml(rawType)}" data-tone="${tone}"><div class="obsidian-callout-title"><span class="obsidian-callout-badge">${escapeHtml(badge)}</span><span>${escapeHtml(title)}</span></div>${bodyHtml ? `<div class="obsidian-callout-body">${bodyHtml}</div>` : ''}</div>`;
     },
   },
+});
+
+// Defense in depth after sanitizing: inputs are always disabled checkboxes, and no
+// script-bearing link targets survive.
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'INPUT') {
+    node.setAttribute('type', 'checkbox');
+    node.setAttribute('disabled', '');
+  }
+  if (node.tagName === 'A') {
+    const href = (node.getAttribute('href') ?? '').trim();
+    if (/^(javascript|vbscript|data):/i.test(href)) {
+      node.removeAttribute('href');
+    }
+  }
 });
 
 function randomNonce(): string {
