@@ -370,6 +370,41 @@ mark.find-highlight-active {
   background: rgba(250, 204, 21, 0.75);
 }
 
+@media print {
+  html,
+  html.dark {
+    --bg: #ffffff;
+    --fg: #111111;
+    --fg-muted: #555555;
+    --surface: #ffffff;
+    --surface-hover: #ffffff;
+    --border: #cccccc;
+    --sidebar: #ffffff;
+    --toolbar: #ffffff;
+    --accent: #111111;
+    --accent-hover: #111111;
+    --on-accent: #ffffff;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .prose-cipher a {
+    text-decoration: underline;
+  }
+
+  .prose-cipher pre,
+  .prose-cipher .obsidian-math-block {
+    overflow: visible !important;
+    white-space: pre-wrap;
+  }
+}
+
 dialog::backdrop {
   background: rgba(15, 16, 20, 0.44);
   backdrop-filter: blur(3px);

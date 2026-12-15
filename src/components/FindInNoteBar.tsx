@@ -58,7 +58,7 @@ export function FindInNoteBar({
     <div
       role="search"
       aria-label="Find in note"
-      className="flex items-center gap-1.5 border-b border-[var(--border)] bg-[var(--toolbar)] px-3 py-1.5 sm:px-5"
+      className="flex items-center gap-1.5 border-b border-[var(--border)] bg-[var(--toolbar)] px-3 py-1.5 sm:px-5 print:hidden"
     >
       <input
         ref={inputRef}

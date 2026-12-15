@@ -469,7 +469,7 @@ export function Sidebar({
         <aside
           aria-label="Workspace notes"
           style={{ width }}
-          className="relative hidden h-full shrink-0 border-r border-[var(--border)] md:block"
+          className="relative hidden h-full shrink-0 border-r border-[var(--border)] md:block print:hidden"
         >
           {sidebarContent}
           <div
@@ -489,7 +489,7 @@ export function Sidebar({
 
       {/* Mobile Slide-Over Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex md:hidden">
+        <div className="fixed inset-0 z-40 flex md:hidden print:hidden">
           <div
             className="fixed inset-0 bg-black/35 backdrop-blur-[1px]"
             onClick={onCloseMobile}

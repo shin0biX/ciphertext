@@ -16,6 +16,7 @@ import {
   Minimize2,
   MoreHorizontal,
   PanelLeft,
+  Printer,
   RefreshCw,
   RotateCcw,
   Save,
@@ -1150,6 +1151,21 @@ export function PadWorkspace({
     setImportConfirm(payload);
   };
 
+  const handlePrint = useCallback(async () => {
+    if (!renderer) {
+      try {
+        const mod = await import('../lib/markdown');
+        setRenderer(() => mod.renderSafeMarkdown);
+      } catch {
+        return;
+      }
+    }
+    setPreviewContent(activeTab?.content ?? '');
+    setMode('preview');
+    // Wait for the preview to render before opening the print dialog.
+    scheduleTimeout(() => window.print(), 350);
+  }, [activeTab?.content, renderer, scheduleTimeout]);
+
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -1254,13 +1270,13 @@ export function PadWorkspace({
 
   return (
     <div
-      className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]"
+      className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)] print:block print:h-auto"
       onDragOver={handleDragOverFiles}
       onDragLeave={handleDragLeaveFiles}
       onDrop={handleDropFiles}
     >
       {/* Compact Native Top Toolbar (48px) */}
-      <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2.5 sm:px-3.5 pt-safe">
+      <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2.5 sm:px-3.5 pt-safe print:hidden">
         <div className="flex h-full items-center justify-between gap-2">
           {/* Left: Sidebar toggle + Wordmark + Workspace Slug + Sync Status */}
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
@@ -1574,6 +1590,19 @@ export function PadWorkspace({
                     <span>Import Workspace (.json)</span>
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void handlePrint();
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Print / Save as PDF</span>
+                  </button>
+
                   <div className="my-1 border-t border-[var(--border)]" />
 
                   <button
@@ -1647,7 +1676,7 @@ export function PadWorkspace({
       {(!isOnline || saveError) && (
         <div
           role="alert"
-          className={`flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-1.5 text-[12px] ${
+          className={`flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-1.5 text-[12px] print:hidden ${
             saveError
               ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
               : 'bg-[var(--warn-soft)] text-[var(--warn)]'
@@ -1677,7 +1706,7 @@ export function PadWorkspace({
       )}
 
       {/* Main Desktop Shell: Left Sidebar + Editor Canvas */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden print:block print:overflow-visible">
         <Sidebar
           slug={slug}
           tabs={tabs}
@@ -1702,7 +1731,7 @@ export function PadWorkspace({
         />
 
         {/* Editor & Preview Column */}
-        <div className="relative flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+        <div className="relative flex min-w-0 flex-1 flex-col bg-[var(--bg)] print:block">
           <FindInNoteBar
             open={findOpen}
             content={activeTab.content}
@@ -1725,9 +1754,9 @@ export function PadWorkspace({
             }}
           />
 
-          <main className="relative flex min-h-0 flex-1 overflow-hidden">
+          <main className="relative flex min-h-0 flex-1 overflow-hidden print:block print:overflow-visible">
             <div
-              className={`grid h-full w-full ${
+              className={`grid h-full w-full print:block print:h-auto ${
                 mode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
               }`}
             >
@@ -1788,10 +1817,10 @@ export function PadWorkspace({
                 <div
                   ref={previewContainerRef}
                   onClick={handlePreviewClick}
-                  className="h-full min-w-0 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8"
+                  className="h-full min-w-0 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8 print:h-auto print:overflow-visible print:px-0 print:py-0"
                 >
                   <div
-                    className={`mx-auto ${
+                    className={`mx-auto print:max-w-none ${
                       fullWidth || mode === 'split' ? 'max-w-none' : 'max-w-[760px]'
                     }`}
                   >
@@ -1828,7 +1857,7 @@ export function PadWorkspace({
 
             {/* Contextual Formatting Toolbar (appears on selection or Aa toggle) */}
             {(hasSelection || showFormatToolbar) && (mode === 'edit' || mode === 'split') && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3 print:hidden">
                 <div className="pointer-events-auto">
                   <SelectionToolbar
                     visible
@@ -1844,7 +1873,7 @@ export function PadWorkspace({
 
           {/* Undo Delete Toast */}
           {deletedUndo && (
-            <div className="absolute right-4 bottom-10 z-30 flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-[12.5px] shadow-popover">
+            <div className="absolute right-4 bottom-10 z-30 flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-[12.5px] shadow-popover print:hidden">
               <span>Deleted &ldquo;{deletedUndo.tab.title}&rdquo;</span>
               <button
                 type="button"
@@ -1866,7 +1895,7 @@ export function PadWorkspace({
           )}
 
           {/* Subtle Bottom Status Bar */}
-          <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--toolbar)] px-3 text-[11.5px] text-[var(--fg-muted)] sm:px-4 pb-safe">
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--toolbar)] px-3 text-[11.5px] text-[var(--fg-muted)] sm:px-4 pb-safe print:hidden">
             <div className="flex items-center gap-3 truncate">
               <span className="inline-flex items-center gap-1.5">
                 <span
@@ -1915,7 +1944,7 @@ export function PadWorkspace({
       />
 
       {dragActive && (
-        <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[var(--bg)]/80 p-6 backdrop-blur-[1px]">
+        <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[var(--bg)]/80 p-6 backdrop-blur-[1px] print:hidden">
           <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface)] px-8 py-10 text-center shadow-popover">
             <Upload className="h-6 w-6 text-[var(--accent)]" aria-hidden="true" />
             <p className="text-[14px] font-medium text-[var(--fg)]">
