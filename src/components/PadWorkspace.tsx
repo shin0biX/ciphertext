@@ -33,6 +33,7 @@ import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
 import { parseWorkspaceBackup } from '../lib/backup';
 import { derivePadSecrets, encryptPadPayload, generateSalt } from '../lib/crypto';
 import {
+  formatNotePreview,
   formatObsidianNote,
   insertBlockTemplate,
   looksLikeObsidianOrMarkdown,
@@ -49,6 +50,7 @@ import {
   MAX_MARKDOWN_FILE_BYTES,
 } from '../lib/importFiles';
 import { recordRecentWorkspace } from '../lib/recent';
+import { restoreTabFromTrash, type TrashEntry } from '../lib/trash';
 import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { FindInNoteBar } from './FindInNoteBar';
@@ -249,6 +251,8 @@ export function PadWorkspace({
     index: number;
     prevActiveId: string;
   } | null>(null);
+  const [trash, setTrash] = useState<TrashEntry[]>([]);
+  const [trashOpen, setTrashOpen] = useState(false);
 
   // Modals & Menus
   const [menuOpen, setMenuOpen] = useState(false);
@@ -340,6 +344,8 @@ export function PadWorkspace({
     setLastUpdatedAt(initialUpdatedAt);
     setDirty(initialDirty);
     setSaveError(null);
+    setTrash([]);
+    setTrashOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPayload]);
 
@@ -692,18 +698,24 @@ export function PadWorkspace({
       if (idx === -1) return;
       const target = tabs[idx];
 
+      const now = Date.now();
+
       if (tabs.length === 1) {
-        const snapshot = { tab: { ...target }, index: 0, prevActiveId: target.id };
+        const meaningful = Boolean(target.content.trim() || target.title !== 'Untitled');
         const resetTab: NoteTab = {
-          id: target.id,
+          id: createTabId(),
           title: 'Untitled',
           content: '',
-          updatedAt: Date.now(),
+          updatedAt: now,
         };
         setTabs([resetTab]);
         setDirty(true);
-        if (target.content.trim() || target.title !== 'Untitled') {
-          setDeletedUndo(snapshot);
+        if (meaningful) {
+          setTrash((prev) => [
+            ...prev,
+            { tab: target, index: 0, deletedAt: now, replacedTabId: resetTab.id },
+          ]);
+          setDeletedUndo({ tab: target, index: 0, prevActiveId: target.id });
         }
         return;
       }
@@ -716,6 +728,7 @@ export function PadWorkspace({
         setActiveTabId(fallback.id);
       }
       setDirty(true);
+      setTrash((prev) => [...prev, { tab: target, index: idx, deletedAt: now }]);
       setDeletedUndo({ tab: target, index: idx, prevActiveId });
     },
     [activeTabId, tabs]
@@ -736,19 +749,26 @@ export function PadWorkspace({
     }
   }, [initialDirty, showTempNotice]);
 
+  const restoreFromTrash = useCallback(
+    (tabId: string) => {
+      const entry = trash.find((item) => item.tab.id === tabId);
+      if (!entry) return;
+      setTrash((prev) => prev.filter((item) => item.tab.id !== tabId));
+      setTabs((current) => restoreTabFromTrash(current, entry));
+      setActiveTabId(entry.tab.id);
+      setDirty(true);
+      setDeletedUndo((curr) => (curr && curr.tab.id === tabId ? null : curr));
+    },
+    [trash]
+  );
+
   const handleUndoDelete = () => {
     if (!deletedUndo) return;
-    setTabs((prev) => {
-      if (prev.length === 1 && prev[0].id === deletedUndo.tab.id) {
-        return [deletedUndo.tab];
-      }
-      const next = [...prev];
-      next.splice(Math.min(deletedUndo.index, next.length), 0, deletedUndo.tab);
-      return next;
-    });
-    setActiveTabId(deletedUndo.tab.id);
-    setDeletedUndo(null);
-    setDirty(true);
+    if (trash.some((item) => item.tab.id === deletedUndo.tab.id)) {
+      restoreFromTrash(deletedUndo.tab.id);
+    } else {
+      setDeletedUndo(null);
+    }
   };
 
   // Global & configurable keyboard shortcuts
@@ -1603,6 +1623,24 @@ export function PadWorkspace({
                     <span>Print / Save as PDF</span>
                   </button>
 
+                  {trash.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-[var(--border)]" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setTrashOpen(true);
+                        }}
+                        className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                        <span>Trash ({trash.length})</span>
+                      </button>
+                    </>
+                  )}
+
                   <div className="my-1 border-t border-[var(--border)]" />
 
                   <button
@@ -2315,6 +2353,45 @@ export function PadWorkspace({
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Trash Modal */}
+      <Modal
+        open={trashOpen}
+        onClose={() => setTrashOpen(false)}
+        title="Trash"
+        description="Deleted notes stay here until you reload or lock the workspace."
+        maxWidthClass="max-w-lg"
+      >
+        {trash.length === 0 ? (
+          <p className="py-4 text-center text-[13px] text-[var(--fg-muted)]">Trash is empty.</p>
+        ) : (
+          <ul className="max-h-80 space-y-1.5 overflow-y-auto">
+            {trash.map((item) => (
+              <li
+                key={item.tab.id}
+                className="flex items-start justify-between gap-3 rounded-md border border-[var(--border)] px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-medium text-[var(--fg)]">
+                    {item.tab.title || 'Untitled'}
+                  </p>
+                  <p className="truncate text-[11.5px] text-[var(--fg-muted)]">
+                    {formatNotePreview(item.tab.content)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => restoreFromTrash(item.tab.id)}
+                  className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Restore</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </Modal>
 
       {/* Import Workspace Confirmation Modal */}
