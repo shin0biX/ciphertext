@@ -39,8 +39,14 @@ import {
   wrapSelection,
   type EditResult,
 } from '../lib/formatter';
-import { clearDraft, saveDraft } from '../lib/draft';
+import {   clearDraft, saveDraft } from '../lib/draft';
 import { highlightMatches } from '../lib/highlight';
+import {
+  isMarkdownFile,
+  markdownTitleFromFilename,
+  MAX_MARKDOWN_FILES,
+  MAX_MARKDOWN_FILE_BYTES,
+} from '../lib/importFiles';
 import { recordRecentWorkspace } from '../lib/recent';
 import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -232,6 +238,7 @@ export function PadWorkspace({
   const [hasSelection, setHasSelection] = useState(false);
   const [showFormatToolbar, setShowFormatToolbar] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [findHighlight, setFindHighlight] = useState<{ query: string; index: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [formatNotice, setFormatNotice] = useState<string | null>(null);
@@ -445,6 +452,63 @@ export function PadWorkspace({
     },
     [scheduleTimeout]
   );
+
+  const importMarkdownFiles = async (files: File[]) => {
+    const batch = files.slice(0, MAX_MARKDOWN_FILES);
+    let added = 0;
+    let skipped = files.length - batch.length;
+    const newTabs: NoteTab[] = [];
+    for (const file of batch) {
+      if (!isMarkdownFile(file) || file.size > MAX_MARKDOWN_FILE_BYTES) {
+        skipped++;
+        continue;
+      }
+      try {
+        const content = await file.text();
+        newTabs.push({
+          id: createTabId(),
+          title: markdownTitleFromFilename(file.name),
+          content,
+          updatedAt: Date.now(),
+        });
+        added++;
+      } catch {
+        skipped++;
+      }
+    }
+    if (newTabs.length > 0) {
+      setTabs((prev) => [...newTabs, ...prev]);
+      setActiveTabId(newTabs[0].id);
+      setDirty(true);
+    }
+    if (added > 0 && skipped === 0) {
+      showTempNotice(added === 1 ? `Added "${newTabs[0].title}"` : `Added ${added} notes`);
+    } else if (added > 0) {
+      showTempNotice(`Added ${added} notes, skipped ${skipped}`);
+    } else if (skipped > 0) {
+      showTempNotice('No Markdown files imported');
+    }
+  };
+
+  const handleDropFiles = (e: React.DragEvent) => {
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    setDragActive(false);
+    if (files.length === 0) return;
+    e.preventDefault();
+    void importMarkdownFiles(files);
+  };
+
+  const handleDragOverFiles = (e: React.DragEvent) => {
+    if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!dragActive) setDragActive(true);
+  };
+
+  const handleDragLeaveFiles = (e: React.DragEvent) => {
+    const related = e.relatedTarget as Node | null;
+    if (!related || !e.currentTarget.contains(related)) setDragActive(false);
+  };
 
   const performSave = useCallback(
     async (overrideExpectedVersion?: number) => {
@@ -886,6 +950,12 @@ export function PadWorkspace({
   }, [activeTab.content, mode, showTempNotice]);
 
   const handleEditorPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedFiles = Array.from(e.clipboardData?.files ?? []).filter(isMarkdownFile);
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void importMarkdownFiles(pastedFiles);
+      return;
+    }
     if (!autoFormatPaste) return;
     const pasted = e.clipboardData.getData('text/plain');
     if (!pasted || !looksLikeObsidianOrMarkdown(pasted)) return;
@@ -1183,7 +1253,12 @@ export function PadWorkspace({
         : 'font-sans';
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]">
+    <div
+      className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]"
+      onDragOver={handleDragOverFiles}
+      onDragLeave={handleDragLeaveFiles}
+      onDrop={handleDropFiles}
+    >
       {/* Compact Native Top Toolbar (48px) */}
       <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2.5 sm:px-3.5 pt-safe">
         <div className="flex h-full items-center justify-between gap-2">
@@ -1838,6 +1913,20 @@ export function PadWorkspace({
         className="hidden"
         onChange={(e) => void handleImportFile(e)}
       />
+
+      {dragActive && (
+        <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[var(--bg)]/80 p-6 backdrop-blur-[1px]">
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface)] px-8 py-10 text-center shadow-popover">
+            <Upload className="h-6 w-6 text-[var(--accent)]" aria-hidden="true" />
+            <p className="text-[14px] font-medium text-[var(--fg)]">
+              Drop Markdown files to add notes
+            </p>
+            <p className="text-[12px] text-[var(--fg-muted)]">
+              .md, .markdown, .mdx, or .txt up to 1 MB each
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Command Palette (Cmd/Ctrl+K) */}
       <CommandPalette
