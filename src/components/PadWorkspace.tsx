@@ -40,6 +40,7 @@ import {
   type EditResult,
 } from '../lib/formatter';
 import { clearDraft, saveDraft } from '../lib/draft';
+import { highlightMatches } from '../lib/highlight';
 import { recordRecentWorkspace } from '../lib/recent';
 import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -231,6 +232,7 @@ export function PadWorkspace({
   const [hasSelection, setHasSelection] = useState(false);
   const [showFormatToolbar, setShowFormatToolbar] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [findHighlight, setFindHighlight] = useState<{ query: string; index: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [formatNotice, setFormatNotice] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -269,6 +271,7 @@ export function PadWorkspace({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
   const savingRef = useRef(false);
   const timeoutsRef = useRef<Set<number>>(new Set());
 
@@ -382,6 +385,13 @@ export function PadWorkspace({
     if (mode === 'edit' || !renderer) return '';
     return renderer(previewContent);
   }, [mode, previewContent, renderer]);
+
+  // Highlight find-in-note matches in the preview after each render.
+  useEffect(() => {
+    const container = previewContainerRef.current;
+    if (!container) return;
+    highlightMatches(container, findHighlight?.query ?? '', findHighlight?.index ?? 0);
+  }, [renderedMarkdown, findHighlight, mode]);
 
   const stats = useMemo(() => {
     const text = activeTab?.content ?? '';
@@ -1568,10 +1578,14 @@ export function PadWorkspace({
             content={activeTab.content}
             onClose={() => {
               setFindOpen(false);
+              setFindHighlight(null);
               editorRef.current?.focus();
             }}
-            onSelectMatch={(start, end) => {
-              if (mode === 'preview') setMode('edit');
+            onQueryChange={() => setFindHighlight(null)}
+            onSelectMatch={(start, end, query, index) => {
+              setFindHighlight({ query, index });
+              // In Read mode the preview is highlighted and scrolled instead.
+              if (mode === 'preview') return;
               window.requestAnimationFrame(() => {
                 const el = editorRef.current;
                 if (!el) return;
@@ -1642,6 +1656,7 @@ export function PadWorkspace({
 
               {(mode === 'preview' || mode === 'split') && (
                 <div
+                  ref={previewContainerRef}
                   onClick={handlePreviewClick}
                   className="h-full min-w-0 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8"
                 >

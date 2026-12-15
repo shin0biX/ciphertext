@@ -5,7 +5,8 @@ interface FindInNoteBarProps {
   open: boolean;
   content: string;
   onClose: () => void;
-  onSelectMatch: (start: number, end: number) => void;
+  onSelectMatch: (start: number, end: number, query: string, index: number) => void;
+  onQueryChange?: (query: string) => void;
 }
 
 export function FindInNoteBar({
@@ -13,6 +14,7 @@ export function FindInNoteBar({
   content,
   onClose,
   onSelectMatch,
+  onQueryChange,
 }: FindInNoteBarProps) {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -47,7 +49,7 @@ export function FindInNoteBar({
     const wrapped = (nextIndex + matches.length) % matches.length;
     setActiveIdx(wrapped);
     const match = matches[wrapped];
-    onSelectMatch(match.start, match.end);
+    onSelectMatch(match.start, match.end, query, wrapped);
   };
 
   if (!open) return null;
@@ -65,6 +67,7 @@ export function FindInNoteBar({
         onChange={(e) => {
           setQuery(e.target.value);
           setActiveIdx(0);
+          onQueryChange?.(e.target.value);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {

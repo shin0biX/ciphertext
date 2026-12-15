@@ -360,6 +360,16 @@ body {
   padding: 0.2rem 0;
 }
 
+mark.find-highlight {
+  background: rgba(250, 204, 21, 0.35);
+  color: inherit;
+  border-radius: 2px;
+}
+
+mark.find-highlight-active {
+  background: rgba(250, 204, 21, 0.75);
+}
+
 dialog::backdrop {
   background: rgba(15, 16, 20, 0.44);
   backdrop-filter: blur(3px);

@@ -252,6 +252,13 @@ obsidianMarked.use({
     obsidianTagExtension,
   ],
   renderer: {
+    link({ href, title, tokens }) {
+      const text = this.parser.parseInline(tokens);
+      const isExternal = /^https?:\/\//i.test(href);
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+      const extra = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
+      return `<a href="${escapeHtml(href)}"${titleAttr}${extra}>${text}</a>`;
+    },
     blockquote({ tokens }) {
       const innerHtml = this.parser.parse(tokens);
       const calloutMatch = innerHtml.match(
@@ -308,7 +315,17 @@ export function renderSafeMarkdown(markdown: string): string {
   const sanitized = DOMPurify.sanitize(combined, {
     USE_PROFILES: { html: true },
     ADD_TAGS: ['mark', 'input'],
-    ADD_ATTR: ['data-callout', 'data-tone', 'data-wikilink', 'data-tag', 'type', 'checked', 'disabled'],
+    ADD_ATTR: [
+      'data-callout',
+      'data-tone',
+      'data-wikilink',
+      'data-tag',
+      'target',
+      'rel',
+      'type',
+      'checked',
+      'disabled',
+    ],
   });
 
   if (ctx.slots.length === 0) {
