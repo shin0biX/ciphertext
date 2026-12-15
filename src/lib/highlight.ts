@@ -52,5 +52,5 @@ export function highlightMatches(container: HTMLElement, query: string, activeIn
     parent.replaceChild(frag, node);
   }
 
-  activeMark?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  activeMark?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
 }

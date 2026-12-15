@@ -39,9 +39,13 @@ function getSlugFromLocation(): string | null {
 }
 
 function getInitialTheme(): ThemeMode {
-  const saved = window.localStorage.getItem('cipherpad:theme');
-  if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  try {
+    const saved = window.localStorage.getItem('cipherpad:theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage errors (for example in private browsing).
+  }
+  return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
 }
 
 export function App() {
@@ -59,7 +63,11 @@ export function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
-    window.localStorage.setItem('cipherpad:theme', theme);
+    try {
+      window.localStorage.setItem('cipherpad:theme', theme);
+    } catch {
+      // Ignore storage errors.
+    }
   }, [theme]);
 
   const toggleTheme = useCallback(() => {

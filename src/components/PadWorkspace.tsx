@@ -59,19 +59,19 @@ export interface SessionSecrets {
 
 type WritingFont = 'sans' | 'serif' | 'mono';
 
-interface ShortcutConfig {
+export interface ShortcutConfig {
   toggleSidebar: string;
   searchNotes: string;
   newNote: string;
 }
 
-const DEFAULT_SHORTCUTS: ShortcutConfig = {
+export const DEFAULT_SHORTCUTS: ShortcutConfig = {
   toggleSidebar: 'Mod+\\',
   searchNotes: 'Mod+Shift+F',
   newNote: 'Alt+N',
 };
 
-function loadShortcuts(): ShortcutConfig {
+export function loadShortcuts(): ShortcutConfig {
   try {
     const raw = window.localStorage.getItem('cipherpad:shortcuts');
     if (!raw) return DEFAULT_SHORTCUTS;

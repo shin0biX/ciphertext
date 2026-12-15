@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { parseWorkspaceBackup } from './backup';
+
+describe('Workspace backup parser', () => {
+  it('parses a valid exported workspace', () => {
+    const backup = {
+      version: 1,
+      activeTabId: 'b',
+      tabs: [
+        { id: 'a', title: 'First', content: 'hello', updatedAt: 100 },
+        { id: 'b', title: 'Second', content: '# world', updatedAt: 200 },
+      ],
+    };
+    const parsed = parseWorkspaceBackup(JSON.stringify(backup));
+    expect(parsed).toEqual(backup);
+  });
+
+  it('rejects invalid JSON and malformed payloads', () => {
+    expect(parseWorkspaceBackup('not json')).toBeNull();
+    expect(parseWorkspaceBackup('null')).toBeNull();
+    expect(parseWorkspaceBackup(JSON.stringify({ version: 2, tabs: [] }))).toBeNull();
+    expect(parseWorkspaceBackup(JSON.stringify({ version: 1, tabs: [] }))).toBeNull();
+    expect(parseWorkspaceBackup(JSON.stringify({ version: 1, tabs: [{ title: 'x' }] }))).toBeNull();
+  });
+
+  it('fixes duplicate ids, missing fields, and an invalid activeTabId', () => {
+    const parsed = parseWorkspaceBackup(
+      JSON.stringify({
+        version: 1,
+        activeTabId: 'missing',
+        tabs: [
+          { id: 'same', title: 'One', content: 'a' },
+          { id: 'same', title: 'Two', content: 'b' },
+          { title: 'Three', content: 'c', updatedAt: 50 },
+        ],
+      })
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.tabs).toHaveLength(3);
+    const ids = new Set(parsed!.tabs.map((t) => t.id));
+    expect(ids.size).toBe(3);
+    expect(parsed!.activeTabId).toBe(parsed!.tabs[0].id);
+    expect(typeof parsed!.tabs[0].updatedAt).toBe('number');
+    expect(parsed!.tabs[2].updatedAt).toBe(50);
+  });
+});

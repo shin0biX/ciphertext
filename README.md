@@ -33,6 +33,13 @@ Environment variables:
 - `NODE_ENV=production` (enables API rate limiting)
 - `TRUST_PROXY=1` (trust `X-Forwarded-For`; enable only behind a reverse proxy)
 
+## Deployment Notes
+
+- **Reverse proxy:** Run the app behind a reverse proxy such as Nginx or Caddy and serve it over HTTPS. Set `TRUST_PROXY=1` only when the proxy is in front, so rate limiting sees real client IPs.
+- **Headers:** The server sends a strict Content-Security-Policy and basic security headers. Make sure the proxy does not remove them.
+- **Backup:** All data is in the SQLite file at `DB_PATH` (default `./data/cipherpad.db`). With WAL mode, copy the database with `sqlite3 data/cipherpad.db ".backup 'backup.db'"`, or stop the server and copy `cipherpad.db` with its `-wal` and `-shm` files.
+- **Offline drafts:** Unsaved drafts stay in the browser's IndexedDB, encrypted with the workspace key. They are not stored on the server.
+
 ## Tests
 
 ```bash
