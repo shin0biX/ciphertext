@@ -5,6 +5,7 @@ import { PadWorkspace, type SessionSecrets } from './components/PadWorkspace';
 import { UnlockCard } from './components/UnlockCard';
 import { fetchPad } from './lib/api';
 import { decryptPadPayload, DecryptionError, derivePadSecrets, isValidSlug, normalizeClientSlug } from './lib/crypto';
+import { clearDraft, loadDraft } from './lib/draft';
 import type { EncryptedPadRecord, PadPayload, ThemeMode } from './lib/types';
 
 function createDefaultPayload(): PadPayload {
@@ -52,6 +53,7 @@ export function App() {
   const [encryptedRecord, setEncryptedRecord] = useState<EncryptedPadRecord | null>(null);
   const [unlockedPayload, setUnlockedPayload] = useState<PadPayload | null>(null);
   const [sessionSecrets, setSessionSecrets] = useState<SessionSecrets | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
 
   // Sync theme class to <html>
   useEffect(() => {
@@ -79,6 +81,7 @@ export function App() {
     setEncryptedRecord(null);
     setUnlockedPayload(null);
     setSessionSecrets(null);
+    setDraftRestored(false);
     try {
       const res = await fetchPad(slug);
       if (res.exists) {
@@ -121,8 +124,31 @@ export function App() {
       secrets.encKey,
       routeSlug
     );
+
+    // Restore an encrypted unsaved draft from this device, if one exists.
+    let restored: PadPayload | null = null;
+    const draft = await loadDraft(routeSlug);
+    if (draft && draft.salt === encryptedRecord.salt) {
+      try {
+        const draftPayload = await decryptPadPayload(
+          draft.ciphertext,
+          draft.iv,
+          secrets.encKey,
+          routeSlug
+        );
+        if (JSON.stringify(draftPayload) !== JSON.stringify(payload)) {
+          restored = draftPayload;
+        } else {
+          void clearDraft(routeSlug);
+        }
+      } catch {
+        void clearDraft(routeSlug);
+      }
+    }
+
     setSessionSecrets({ salt: encryptedRecord.salt, ...secrets });
-    setUnlockedPayload(payload);
+    setDraftRestored(Boolean(restored));
+    setUnlockedPayload(restored ?? payload);
   };
 
   const handleLock = useCallback(() => {
@@ -141,6 +167,8 @@ export function App() {
         setEncryptedRecord(null);
         setSessionSecrets(null);
         setUnlockedPayload(createDefaultPayload());
+        setDraftRestored(false);
+        void clearDraft(routeSlug);
       }
       return 'not_found';
     }
@@ -160,6 +188,8 @@ export function App() {
       );
       setEncryptedRecord(res);
       setUnlockedPayload(payload);
+      setDraftRestored(false);
+      void clearDraft(routeSlug);
       return 'reloaded';
     } catch (err) {
       if (err instanceof DecryptionError) {
@@ -264,6 +294,7 @@ export function App() {
         initialPayload={unlockedPayload}
         initialVersion={encryptedRecord?.version ?? null}
         initialUpdatedAt={encryptedRecord?.updatedAt ?? null}
+        initialDirty={draftRestored}
         sessionSecrets={sessionSecrets}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -291,7 +322,10 @@ export function App() {
             prev ? { ...prev, version, updatedAt, salt: newSecrets?.salt ?? prev.salt } : prev
           );
         }}
-        onDeletedPad={() => navigateTo(null)}
+        onDeletedPad={() => {
+          void clearDraft(routeSlug);
+          navigateTo(null);
+        }}
       />
     );
   }

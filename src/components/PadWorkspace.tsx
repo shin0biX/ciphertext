@@ -37,6 +37,7 @@ import {
   wrapSelection,
   type EditResult,
 } from '../lib/formatter';
+import { clearDraft, saveDraft } from '../lib/draft';
 import { recordRecentWorkspace } from '../lib/recent';
 import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -151,6 +152,7 @@ interface PadWorkspaceProps {
   initialPayload: PadPayload;
   initialVersion: number | null;
   initialUpdatedAt: number | null;
+  initialDirty: boolean;
   sessionSecrets: SessionSecrets | null;
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -185,6 +187,7 @@ export function PadWorkspace({
   initialPayload,
   initialVersion,
   initialUpdatedAt,
+  initialDirty,
   sessionSecrets,
   theme,
   onToggleTheme,
@@ -197,7 +200,7 @@ export function PadWorkspace({
 }: PadWorkspaceProps) {
   const [tabs, setTabs] = useState<NoteTab[]>(initialPayload.tabs);
   const [activeTabId, setActiveTabId] = useState<string>(initialPayload.activeTabId);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(initialDirty);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -320,7 +323,7 @@ export function PadWorkspace({
     setActiveTabId(initialPayload.activeTabId);
     setVersion(initialVersion);
     setLastUpdatedAt(initialUpdatedAt);
-    setDirty(false);
+    setDirty(initialDirty);
     setSaveError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPayload]);
@@ -432,6 +435,7 @@ export function PadWorkspace({
         setDirty(false);
         setJustSaved(true);
         scheduleTimeout(() => setJustSaved(false), 1800);
+        void clearDraft(slug);
         onUpdatedPad(res.version, res.updatedAt);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
@@ -447,6 +451,54 @@ export function PadWorkspace({
     },
     [buildPayload, onUpdatedPad, scheduleTimeout, sessionSecrets, slug, version]
   );
+
+  const saveCurrentDraft = useCallback(async () => {
+    if (!sessionSecrets) return;
+    try {
+      const payload = buildPayload();
+      const { iv, ciphertext } = await encryptPadPayload(payload, sessionSecrets.encKey, slug);
+      await saveDraft({ slug, salt: sessionSecrets.salt, iv, ciphertext, updatedAt: Date.now() });
+    } catch {
+      // Ignore draft storage failures; the in-memory draft is still intact.
+    }
+  }, [buildPayload, sessionSecrets, slug]);
+
+  // Keep an encrypted draft in IndexedDB while changes cannot be saved right away.
+  useEffect(() => {
+    if (!sessionSecrets || !dirty) return;
+    if (autoSave && isOnline && !saveError) return;
+    const timer = window.setTimeout(() => {
+      void saveCurrentDraft();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [autoSave, dirty, isOnline, saveCurrentDraft, saveError, sessionSecrets]);
+
+  const lockNow = useCallback(async () => {
+    if (dirty && sessionSecrets) {
+      await saveCurrentDraft();
+    }
+    onLock();
+  }, [dirty, onLock, saveCurrentDraft, sessionSecrets]);
+
+  const lockNowRef = useRef(lockNow);
+  lockNowRef.current = lockNow;
+
+  // Lock the workspace after 10 minutes without activity.
+  useEffect(() => {
+    if (!sessionSecrets) return;
+    const idleMs = 10 * 60 * 1000;
+    let timer = window.setTimeout(() => void lockNowRef.current(), idleMs);
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void lockNowRef.current(), idleMs);
+    };
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'] as const;
+    events.forEach((ev) => window.addEventListener(ev, reset, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, reset));
+    };
+  }, [sessionSecrets]);
 
   const performReload = useCallback(async () => {
     setReloading(true);
@@ -557,6 +609,14 @@ export function PadWorkspace({
     return () => window.clearTimeout(timer);
   }, [deletedUndo]);
 
+  const restoreNoticeShown = useRef(false);
+  useEffect(() => {
+    if (initialDirty && !restoreNoticeShown.current) {
+      restoreNoticeShown.current = true;
+      showTempNotice('Restored unsaved draft');
+    }
+  }, [initialDirty, showTempNotice]);
+
   const handleUndoDelete = () => {
     if (!deletedUndo) return;
     setTabs((prev) => {
@@ -587,7 +647,7 @@ export function PadWorkspace({
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l' && sessionSecrets) {
         e.preventDefault();
-        onLock();
+        void lockNow();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key === '/') {
@@ -631,7 +691,7 @@ export function PadWorkspace({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [findOpen, handleAddTab, onLock, performSave, sessionSecrets, shortcuts]);
+  }, [findOpen, handleAddTab, lockNow, performSave, sessionSecrets, shortcuts]);
 
   // Debounced auto-save when unlocked
   useEffect(() => {
@@ -864,6 +924,7 @@ export function PadWorkspace({
       setVersion(res.version);
       setLastUpdatedAt(res.updatedAt);
       setDirty(false);
+      void clearDraft(slug);
       setSetPasswordOpen(false);
       setNewPadPassword('');
       setNewPadConfirm('');
@@ -924,6 +985,7 @@ export function PadWorkspace({
     setDeleteError(null);
     try {
       await deletePad(slug, sessionSecrets.verifier);
+      void clearDraft(slug);
       setDeleteOpen(false);
       onDeletedPad();
     } catch (err) {
@@ -999,7 +1061,14 @@ export function PadWorkspace({
         action: () => setShortcutsOpen(true),
       },
       ...(sessionSecrets
-        ? [{ id: 'lock', label: 'Lock Workspace', shortcut: 'Cmd/Ctrl+Shift+L', action: onLock }]
+        ? [
+            {
+              id: 'lock',
+              label: 'Lock Workspace',
+              shortcut: 'Cmd/Ctrl+Shift+L',
+              action: () => void lockNow(),
+            },
+          ]
         : []),
     ],
     [
@@ -1007,7 +1076,7 @@ export function PadWorkspace({
       handleAddTab,
       handleFormatCurrentNote,
       handleReloadClick,
-      onLock,
+      lockNow,
       onToggleTheme,
       performSave,
       sessionSecrets,
@@ -1211,7 +1280,7 @@ export function PadWorkspace({
             {sessionSecrets && (
               <button
                 type="button"
-                onClick={onLock}
+                onClick={() => void lockNow()}
                 title="Lock workspace (Cmd/Ctrl+Shift+L)"
                 aria-label="Lock workspace"
                 className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
