@@ -1,0 +1,55 @@
+import type { NoteTab, PadPayload } from './types';
+
+function makeUniqueId(seen: Set<string>): string {
+  for (let i = 0; i < 20; i++) {
+    const id =
+      globalThis.crypto?.randomUUID?.() ?? `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    if (!seen.has(id)) return id;
+  }
+  return `tab-${Date.now()}-${seen.size}`;
+}
+
+/**
+ * Validates and normalizes an exported workspace backup (.json).
+ * Returns null when the data is not a valid pad payload.
+ */
+export function parseWorkspaceBackup(raw: string): PadPayload | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== 'object') return null;
+  const record = data as Record<string, unknown>;
+  if (record.version !== 1 || !Array.isArray(record.tabs) || record.tabs.length === 0) {
+    return null;
+  }
+
+  const seen = new Set<string>();
+  const tabs: NoteTab[] = [];
+  for (const item of record.tabs) {
+    if (!item || typeof item !== 'object') return null;
+    const tab = item as Record<string, unknown>;
+    if (typeof tab.title !== 'string' || typeof tab.content !== 'string') return null;
+    let id = typeof tab.id === 'string' && tab.id ? tab.id : makeUniqueId(seen);
+    if (seen.has(id)) id = makeUniqueId(seen);
+    seen.add(id);
+    tabs.push({
+      id,
+      title: tab.title,
+      content: tab.content,
+      updatedAt:
+        typeof tab.updatedAt === 'number' && Number.isFinite(tab.updatedAt)
+          ? tab.updatedAt
+          : Date.now(),
+    });
+  }
+
+  const activeTabId =
+    typeof record.activeTabId === 'string' && seen.has(record.activeTabId)
+      ? record.activeTabId
+      : tabs[0].id;
+
+  return { version: 1, activeTabId, tabs };
+}

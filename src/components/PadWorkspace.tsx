@@ -24,10 +24,12 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  Upload,
   WifiOff,
   X,
 } from 'lucide-react';
 import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
+import { parseWorkspaceBackup } from '../lib/backup';
 import { derivePadSecrets, encryptPadPayload, generateSalt } from '../lib/crypto';
 import {
   formatObsidianNote,
@@ -258,6 +260,7 @@ export function PadWorkspace({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [importConfirm, setImportConfirm] = useState<PadPayload | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictCurrentVersion, setConflictCurrentVersion] = useState<number | null>(null);
   const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
@@ -265,6 +268,7 @@ export function PadWorkspace({
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
   const timeoutsRef = useRef<Set<number>>(new Set());
 
@@ -995,6 +999,25 @@ export function PadWorkspace({
     }
   };
 
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      showTempNotice('Could not read backup file');
+      return;
+    }
+    const payload = parseWorkspaceBackup(text);
+    if (!payload) {
+      showTempNotice('Invalid backup file');
+      return;
+    }
+    setImportConfirm(payload);
+  };
+
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -1400,6 +1423,19 @@ export function PadWorkspace({
                     <span>Export Workspace (.json)</span>
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      importInputRef.current?.click();
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Import Workspace (.json)</span>
+                  </button>
+
                   <div className="my-1 border-t border-[var(--border)]" />
 
                   <button
@@ -1724,6 +1760,14 @@ export function PadWorkspace({
           </footer>
         </div>
       </div>
+
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleImportFile(e)}
+      />
 
       {/* Command Palette (Cmd/Ctrl+K) */}
       <CommandPalette
@@ -2080,6 +2124,48 @@ export function PadWorkspace({
               className="cursor-pointer rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
             >
               Overwrite server copy
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Import Workspace Confirmation Modal */}
+      <Modal
+        open={Boolean(importConfirm)}
+        onClose={() => setImportConfirm(null)}
+        title="Import Workspace"
+        description="This replaces the notes in the current workspace."
+      >
+        <div className="space-y-4 text-[13px] text-[var(--fg-muted)]">
+          <p>
+            The backup contains{' '}
+            <strong className="text-[var(--fg)]">
+              {importConfirm?.tabs.length ?? 0}{' '}
+              {(importConfirm?.tabs.length ?? 0) === 1 ? 'note' : 'notes'}
+            </strong>
+            . Current notes in /{slug} will be replaced. Export a backup first if you need a copy.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setImportConfirm(null)}
+              className="cursor-pointer rounded-md border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!importConfirm) return;
+                setTabs(importConfirm.tabs);
+                setActiveTabId(importConfirm.activeTabId);
+                setDirty(true);
+                setImportConfirm(null);
+                showTempNotice(`Imported ${importConfirm.tabs.length} notes`);
+              }}
+              className="cursor-pointer rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
+            >
+              Import &amp; Replace
             </button>
           </div>
         </div>
