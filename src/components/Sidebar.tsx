@@ -33,6 +33,7 @@ interface SidebarProps {
   onOpenShortcuts: () => void;
   onCloseMobile: () => void;
   onStartResize: (e: React.MouseEvent) => void;
+  onResizeKeyDown: (e: React.KeyboardEvent) => void;
 }
 
 function formatShortTime(ts: number): string {
@@ -67,6 +68,7 @@ export function Sidebar({
   onOpenShortcuts,
   onCloseMobile,
   onStartResize,
+  onResizeKeyDown,
 }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -119,11 +121,38 @@ export function Sidebar({
     };
     window.addEventListener('mousedown', closeOnOutside);
     window.addEventListener('keydown', closeOnEsc);
+    window.requestAnimationFrame(() => {
+      contextRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus();
+    });
     return () => {
       window.removeEventListener('mousedown', closeOnOutside);
       window.removeEventListener('keydown', closeOnEsc);
     };
   }, [contextMenu]);
+
+  const handleContextMenuKeyDown = (e: React.KeyboardEvent) => {
+    const buttons = Array.from(
+      contextRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? []
+    );
+    if (buttons.length === 0) return;
+    const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      buttons[(idx + 1) % buttons.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      buttons[(idx - 1 + buttons.length) % buttons.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      buttons[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      buttons[buttons.length - 1].focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setContextMenu(null);
+    }
+  };
 
   const startRename = (tab: NoteTab) => {
     setRenamingId(tab.id);
@@ -350,6 +379,7 @@ export function Sidebar({
         <div
           ref={contextRef}
           role="menu"
+          onKeyDown={handleContextMenuKeyDown}
           style={{ left: contextMenu.x, top: contextMenu.y }}
           className="fixed z-50 w-44 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
         >
@@ -407,10 +437,15 @@ export function Sidebar({
           {sidebarContent}
           <div
             role="separator"
+            tabIndex={0}
             aria-orientation="vertical"
-            aria-label="Resize sidebar"
+            aria-label="Resize sidebar (Arrow keys)"
+            aria-valuenow={width}
+            aria-valuemin={200}
+            aria-valuemax={380}
             onMouseDown={onStartResize}
-            className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-[var(--accent)]/35"
+            onKeyDown={onResizeKeyDown}
+            className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-[var(--accent)]/35 focus-visible:bg-[var(--accent)]/50 focus-visible:outline-none"
           />
         </aside>
       )}

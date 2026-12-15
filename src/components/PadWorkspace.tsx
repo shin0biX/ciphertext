@@ -348,11 +348,38 @@ export function PadWorkspace({
     };
     window.addEventListener('mousedown', handleClick);
     window.addEventListener('keydown', handleKey);
+    window.requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]')?.focus();
+    });
     return () => {
       window.removeEventListener('mousedown', handleClick);
       window.removeEventListener('keydown', handleKey);
     };
   }, [menuOpen]);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
+    const menu = menuRef.current?.querySelector<HTMLElement>('[role="menu"]');
+    if (!menu) return;
+    const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
+    if (buttons.length === 0) return;
+    const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      buttons[(idx + 1) % buttons.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      buttons[(idx - 1 + buttons.length) % buttons.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      buttons[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      buttons[buttons.length - 1].focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setMenuOpen(false);
+    }
+  };
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -753,6 +780,13 @@ export function PadWorkspace({
   }, [dirty]);
 
   // Sidebar drag resize
+  const handleSidebarResizeKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const delta = e.key === 'ArrowRight' ? 16 : -16;
+    setSidebarWidth((w) => Math.min(380, Math.max(200, w + delta)));
+  };
+
   const startSidebarResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -1339,6 +1373,7 @@ export function PadWorkspace({
               {menuOpen && (
                 <div
                   role="menu"
+                  onKeyDown={handleMenuKeyDown}
                   className="absolute right-0 z-30 mt-1.5 w-56 max-w-[calc(100vw-1rem)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
                 >
                   {(mode === 'edit' || mode === 'split') && (
@@ -1569,6 +1604,7 @@ export function PadWorkspace({
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onStartResize={startSidebarResize}
+          onResizeKeyDown={handleSidebarResizeKeyDown}
         />
 
         {/* Editor & Preview Column */}
