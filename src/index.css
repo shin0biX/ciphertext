@@ -1,0 +1,377 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --font-serif: "New York", "Iowan Old Style", Georgia, serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace;
+}
+
+:root {
+  --bg: #fcfcfd;
+  --sidebar: #f3f3f5;
+  --toolbar: #f8f8fa;
+  --surface: #ffffff;
+  --surface-hover: #ececf0;
+  --fg: #202124;
+  --fg-muted: #73757d;
+  --border: #e4e4e8;
+  --accent: #202124;
+  --accent-hover: #36383d;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(32, 33, 36, 0.08);
+  --ok: #34865a;
+  --ok-soft: rgba(52, 134, 90, 0.11);
+  --warn: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.1);
+  --danger: #d93025;
+  --danger-soft: rgba(217, 48, 37, 0.1);
+  --shadow-popover: 0 8px 24px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.06);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #19191b;
+  --sidebar: #202023;
+  --toolbar: #232326;
+  --surface: #232327;
+  --surface-hover: #2c2c31;
+  --fg: #ededef;
+  --fg-muted: #929298;
+  --border: #303034;
+  --accent: #ededef;
+  --accent-hover: #d6d6da;
+  --on-accent: #19191b;
+  --accent-soft: rgba(237, 237, 239, 0.1);
+  --ok: #46a772;
+  --ok-soft: rgba(70, 167, 114, 0.14);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --danger: #f2635c;
+  --danger-soft: rgba(242, 99, 92, 0.14);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.25);
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.shadow-popover {
+  box-shadow: var(--shadow-popover);
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+/* Safe area helpers for mobile */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Markdown & Obsidian Preview */
+.prose-cipher {
+  color: var(--fg);
+  font-family: var(--font-sans);
+  line-height: 1.7;
+  font-size: 16px;
+}
+
+.prose-cipher.prose-serif {
+  font-family: var(--font-serif);
+}
+
+.prose-cipher.prose-mono {
+  font-family: var(--font-mono);
+  font-size: 14.5px;
+}
+
+.prose-cipher h1,
+.prose-cipher h2,
+.prose-cipher h3,
+.prose-cipher h4 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.45em;
+  margin-bottom: 0.5em;
+  line-height: 1.28;
+}
+
+.prose-cipher h1 {
+  font-size: 1.75rem;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+
+.prose-cipher h2 {
+  font-size: 1.35rem;
+}
+
+.prose-cipher h3 {
+  font-size: 1.125rem;
+}
+
+.prose-cipher p {
+  margin-bottom: 1em;
+}
+
+.prose-cipher ul,
+.prose-cipher ol {
+  margin-bottom: 1em;
+  padding-left: 1.45em;
+}
+
+.prose-cipher ul {
+  list-style-type: disc;
+}
+
+.prose-cipher ol {
+  list-style-type: decimal;
+}
+
+.prose-cipher li {
+  margin-bottom: 0.28em;
+}
+
+.prose-cipher blockquote {
+  border-left: 2px solid var(--border);
+  padding: 0.2em 0.95em;
+  margin: 1.15em 0;
+  color: var(--fg-muted);
+}
+
+.prose-cipher code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.12em 0.36em;
+  border-radius: 5px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+}
+
+.prose-cipher pre {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  padding: 0.9rem 1.05rem;
+  border-radius: 7px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  margin-bottom: 1.2em;
+}
+
+.prose-cipher pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.prose-cipher a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.prose-cipher hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+
+.prose-cipher table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1.2em;
+  font-size: 0.9rem;
+}
+
+.prose-cipher th,
+.prose-cipher td {
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+}
+
+.prose-cipher th {
+  background: var(--sidebar);
+  font-weight: 500;
+}
+
+/* Obsidian-flavored Markdown */
+.prose-cipher input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 0.92rem;
+  height: 0.92rem;
+  margin-right: 0.45rem;
+  vertical-align: -0.1em;
+}
+
+.prose-cipher li:has(> input[type="checkbox"]) {
+  list-style-type: none;
+  margin-left: -1.35em;
+}
+
+.prose-cipher .obsidian-mark {
+  background: rgba(250, 204, 21, 0.28);
+  color: var(--fg);
+  padding: 0.04em 0.26em;
+  border-radius: 4px;
+}
+
+.dark .prose-cipher .obsidian-mark {
+  background: rgba(250, 204, 21, 0.2);
+}
+
+.prose-cipher .obsidian-wikilink {
+  font-size: 0.9em;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 0.1em 0.42em;
+  border-radius: 5px;
+  text-decoration: none;
+}
+
+.prose-cipher .obsidian-wikilink:hover {
+  text-decoration: underline;
+}
+
+.prose-cipher .obsidian-tag {
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  color: var(--fg-muted);
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  padding: 0.1em 0.42em;
+  border-radius: 5px;
+}
+
+.prose-cipher .obsidian-properties {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--sidebar);
+  margin-bottom: 1.4em;
+  font-size: 0.82rem;
+  overflow: hidden;
+}
+
+.prose-cipher .obsidian-properties-header {
+  padding: 0.42rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+.prose-cipher .obsidian-prop-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 140px) 1fr;
+  gap: 0.75rem;
+  padding: 0.4rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.prose-cipher .obsidian-prop-row:last-child {
+  border-bottom: none;
+}
+
+.prose-cipher .obsidian-prop-key {
+  color: var(--fg-muted);
+}
+
+.prose-cipher .obsidian-prop-val {
+  color: var(--fg);
+  word-break: break-word;
+}
+
+.prose-cipher .obsidian-callout {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: var(--sidebar);
+  margin: 1.15em 0;
+  padding: 0.75rem 0.95rem;
+  font-size: 0.95rem;
+}
+
+.prose-cipher .obsidian-callout[data-tone="info"] {
+  border-left-color: var(--accent);
+}
+
+.prose-cipher .obsidian-callout[data-tone="success"] {
+  border-left-color: var(--ok);
+}
+
+.prose-cipher .obsidian-callout[data-tone="warn"] {
+  border-left-color: var(--warn);
+}
+
+.prose-cipher .obsidian-callout[data-tone="danger"] {
+  border-left-color: var(--danger);
+}
+
+.prose-cipher .obsidian-callout[data-tone="neutral"] {
+  border-left-color: var(--fg-muted);
+}
+
+.prose-cipher .obsidian-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 500;
+  font-size: 0.88rem;
+  margin-bottom: 0.35rem;
+  color: var(--fg);
+}
+
+.prose-cipher .obsidian-callout-badge {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.05em;
+  padding: 0.08rem 0.38rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+}
+
+.prose-cipher .obsidian-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.prose-cipher .obsidian-math-block {
+  margin: 1.2em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2rem 0;
+}
+
+dialog::backdrop {
+  background: rgba(15, 16, 20, 0.44);
+  backdrop-filter: blur(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

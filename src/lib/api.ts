@@ -1,0 +1,79 @@
+import type { PadFetchResult, SavePadResponse } from './types';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  currentVersion?: number;
+
+  constructor(status: number, code: string, message: string, currentVersion?: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.currentVersion = currentVersion;
+  }
+}
+
+async function parseJson<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      data.error || 'REQUEST_FAILED',
+      data.message || `Request failed (${res.status})`,
+      data.currentVersion
+    );
+  }
+  return data as T;
+}
+
+export async function checkPadExists(slug: string): Promise<{ slug: string; exists: boolean }> {
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}/exists`);
+  return parseJson(res);
+}
+
+export async function fetchPad(slug: string): Promise<PadFetchResult> {
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`);
+  return parseJson(res);
+}
+
+export async function createPad(
+  slug: string,
+  body: { salt: string; iv: string; ciphertext: string; verifier: string }
+): Promise<SavePadResponse> {
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return parseJson(res);
+}
+
+export async function updatePad(
+  slug: string,
+  body: {
+    salt: string;
+    iv: string;
+    ciphertext: string;
+    verifier: string;
+    expectedVersion?: number;
+    newVerifier?: string;
+  }
+): Promise<SavePadResponse> {
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return parseJson(res);
+}
+
+export async function deletePad(slug: string, verifier: string): Promise<{ deleted: boolean }> {
+  const res = await fetch(`/api/pads/${encodeURIComponent(slug)}`, {
+    method: 'DELETE',
+    headers: {
+      'X-Pad-Verifier': verifier,
+    },
+  });
+  return parseJson(res);
+}

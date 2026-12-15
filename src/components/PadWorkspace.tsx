@@ -1,0 +1,1950 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Columns2,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  KeyRound,
+  Keyboard,
+  Loader2,
+  Lock,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  PanelLeft,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Settings,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
+import { derivePadSecrets, encryptPadPayload, generateSalt } from '../lib/crypto';
+import {
+  formatObsidianNote,
+  insertBlockTemplate,
+  looksLikeObsidianOrMarkdown,
+  toggleLinePrefix,
+  wrapSelection,
+  type EditResult,
+} from '../lib/formatter';
+import { renderSafeMarkdown } from '../lib/markdown';
+import { recordRecentWorkspace } from '../lib/recent';
+import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { FindInNoteBar } from './FindInNoteBar';
+import { Modal } from './Modal';
+import { PasswordInput } from './PasswordInput';
+import { SelectionToolbar } from './SelectionToolbar';
+import { Sidebar } from './Sidebar';
+import { ThemeToggle } from './ThemeToggle';
+
+export interface SessionSecrets {
+  salt: string;
+  encKey: CryptoKey;
+  verifier: string;
+}
+
+type WritingFont = 'sans' | 'serif' | 'mono';
+
+interface ShortcutConfig {
+  toggleSidebar: string;
+  searchNotes: string;
+  newNote: string;
+}
+
+const DEFAULT_SHORTCUTS: ShortcutConfig = {
+  toggleSidebar: 'Mod+\\',
+  searchNotes: 'Mod+Shift+F',
+  newNote: 'Alt+N',
+};
+
+function loadShortcuts(): ShortcutConfig {
+  try {
+    const raw = window.localStorage.getItem('cipherpad:shortcuts');
+    if (!raw) return DEFAULT_SHORTCUTS;
+    const parsed = JSON.parse(raw) as Partial<ShortcutConfig>;
+    return {
+      toggleSidebar: parsed.toggleSidebar || DEFAULT_SHORTCUTS.toggleSidebar,
+      searchNotes: parsed.searchNotes || DEFAULT_SHORTCUTS.searchNotes,
+      newNote: parsed.newNote || DEFAULT_SHORTCUTS.newNote,
+    };
+  } catch {
+    return DEFAULT_SHORTCUTS;
+  }
+}
+
+function matchesShortcut(e: KeyboardEvent, combo: string): boolean {
+  const parts = combo.split('+').map((p) => p.trim().toLowerCase());
+  const keyPart = parts[parts.length - 1];
+  const needsMod = parts.includes('mod');
+  const needsShift = parts.includes('shift');
+  const needsAlt = parts.includes('alt');
+  const hasMod = e.metaKey || e.ctrlKey;
+
+  if (needsMod !== hasMod) return false;
+  if (needsShift !== e.shiftKey) return false;
+  if (needsAlt !== e.altKey) return false;
+  return e.key.toLowerCase() === keyPart;
+}
+
+interface PadWorkspaceProps {
+  slug: string;
+  isNew: boolean;
+  initialPayload: PadPayload;
+  initialVersion: number | null;
+  initialUpdatedAt: number | null;
+  sessionSecrets: SessionSecrets | null;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onBackHome: () => void;
+  onLock: () => void;
+  onReloadFromServer: () => Promise<'reloaded' | 'locked' | 'not_found'>;
+  onSavedNewPad: (secrets: SessionSecrets, version: number, updatedAt: number) => void;
+  onUpdatedPad: (version: number, updatedAt: number, newSecrets?: SessionSecrets) => void;
+  onDeletedPad: () => void;
+}
+
+function createTabId(): string {
+  return (
+    globalThis.crypto.randomUUID?.() ??
+    `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+}
+
+function downloadFile(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function PadWorkspace({
+  slug,
+  isNew,
+  initialPayload,
+  initialVersion,
+  initialUpdatedAt,
+  sessionSecrets,
+  theme,
+  onToggleTheme,
+  onBackHome,
+  onLock,
+  onReloadFromServer,
+  onSavedNewPad,
+  onUpdatedPad,
+  onDeletedPad,
+}: PadWorkspaceProps) {
+  const [tabs, setTabs] = useState<NoteTab[]>(initialPayload.tabs);
+  const [activeTabId, setActiveTabId] = useState<string>(initialPayload.activeTabId);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadedNotice, setReloadedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(initialUpdatedAt);
+  const [version, setVersion] = useState<number | null>(initialVersion);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  // Shell & editor preferences
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(252);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mode, setMode] = useState<EditorMode>('edit');
+  const [writingFont, setWritingFont] = useState<WritingFont>('sans');
+  const [fontSize, setFontSize] = useState<number>(16);
+  const [fullWidth, setFullWidth] = useState(false);
+  const [autoSave, setAutoSave] = useState(true);
+  const [autoFormatPaste, setAutoFormatPaste] = useState(true);
+  const [shortcuts, setShortcuts] = useState<ShortcutConfig>(loadShortcuts);
+
+  // Contextual UI state
+  const [hasSelection, setHasSelection] = useState(false);
+  const [showFormatToolbar, setShowFormatToolbar] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [formatNotice, setFormatNotice] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [deletedUndo, setDeletedUndo] = useState<{
+    tab: NoteTab;
+    index: number;
+    prevActiveId: string;
+  } | null>(null);
+
+  // Modals & Menus
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const [setPasswordOpen, setSetPasswordOpen] = useState(false);
+  const [newPadPassword, setNewPadPassword] = useState('');
+  const [newPadConfirm, setNewPadConfirm] = useState('');
+  const [setPasswordError, setSetPasswordError] = useState<string | null>(null);
+
+  const [changePwOpen, setChangePwOpen] = useState(false);
+  const [nextPassword, setNextPassword] = useState('');
+  const [nextPasswordConfirm, setNextPasswordConfirm] = useState('');
+  const [changePwError, setChangePwError] = useState<string | null>(null);
+  const [changingPw, setChangingPw] = useState(false);
+
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const [conflictOpen, setConflictOpen] = useState(false);
+  const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
+
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Record opt-in recent workspace when unlocked
+  useEffect(() => {
+    if (sessionSecrets) {
+      recordRecentWorkspace(slug);
+    }
+  }, [sessionSecrets, slug]);
+
+  // Network online/offline listeners
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Sync incoming payload only when loaded/unlocked/reloaded
+  useEffect(() => {
+    setTabs(initialPayload.tabs);
+    setActiveTabId(initialPayload.activeTabId);
+    setVersion(initialVersion);
+    setLastUpdatedAt(initialUpdatedAt);
+    setDirty(false);
+    setSaveError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPayload]);
+
+  // Close overflow menu on outside click / Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleClick);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleClick);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId]
+  );
+
+  const renderedMarkdown = useMemo(() => {
+    if (mode === 'edit') return '';
+    return renderSafeMarkdown(activeTab?.content ?? '');
+  }, [mode, activeTab?.content]);
+
+  const stats = useMemo(() => {
+    const text = activeTab?.content ?? '';
+    const chars = text.length;
+    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+    return { chars, words };
+  }, [activeTab?.content]);
+
+  const buildPayload = useCallback(
+    (): PadPayload => ({
+      version: 1,
+      activeTabId: activeTab?.id ?? tabs[0].id,
+      tabs,
+    }),
+    [activeTab?.id, tabs]
+  );
+
+  const showTempNotice = useCallback((msg: string) => {
+    setFormatNotice(msg);
+    window.setTimeout(() => {
+      setFormatNotice((curr) => (curr === msg ? null : curr));
+    }, 2400);
+  }, []);
+
+  const performSave = useCallback(
+    async (overrideExpectedVersion?: number) => {
+      if (!sessionSecrets) {
+        setSetPasswordError(null);
+        setSetPasswordOpen(true);
+        return;
+      }
+
+      setSaving(true);
+      setSaveError(null);
+      try {
+        const payload = buildPayload();
+        const { iv, ciphertext } = await encryptPadPayload(payload, sessionSecrets.encKey, slug);
+        const res = await updatePad(slug, {
+          salt: sessionSecrets.salt,
+          iv,
+          ciphertext,
+          verifier: sessionSecrets.verifier,
+          expectedVersion: overrideExpectedVersion ?? version ?? undefined,
+        });
+        setVersion(res.version);
+        setLastUpdatedAt(res.updatedAt);
+        setDirty(false);
+        setJustSaved(true);
+        window.setTimeout(() => setJustSaved(false), 1800);
+        onUpdatedPad(res.version, res.updatedAt);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
+          setConflictOpen(true);
+        } else {
+          setSaveError(err instanceof Error ? err.message : 'Failed to save encrypted workspace.');
+        }
+      } finally {
+        setSaving(false);
+      }
+    },
+    [buildPayload, onUpdatedPad, sessionSecrets, slug, version]
+  );
+
+  const performReload = useCallback(async () => {
+    setReloading(true);
+    setSaveError(null);
+    try {
+      const outcome = await onReloadFromServer();
+      if (outcome === 'reloaded') {
+        setDirty(false);
+        setReloadedNotice(true);
+        window.setTimeout(() => setReloadedNotice(false), 2200);
+      } else if (outcome === 'not_found' && !sessionSecrets) {
+        setSaveError('No saved workspace exists at this URL on the server yet.');
+      }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to reload from server.');
+    } finally {
+      setReloading(false);
+    }
+  }, [onReloadFromServer, sessionSecrets]);
+
+  const handleReloadClick = useCallback(() => {
+    if (dirty) {
+      setReloadConfirmOpen(true);
+      return;
+    }
+    void performReload();
+  }, [dirty, performReload]);
+
+  const handleAddTab = useCallback(() => {
+    const nextIndex = tabs.length + 1;
+    const newTab: NoteTab = {
+      id: createTabId(),
+      title: `Untitled ${nextIndex}`,
+      content: '',
+      updatedAt: Date.now(),
+    };
+    setTabs((prev) => [newTab, ...prev]);
+    setActiveTabId(newTab.id);
+    setDirty(true);
+    window.requestAnimationFrame(() => editorRef.current?.focus());
+  }, [tabs.length]);
+
+  const handleRenameTab = useCallback((tabId: string, newTitle: string) => {
+    const now = Date.now();
+    setTabs((prev) =>
+      prev.map((t) => (t.id === tabId ? { ...t, title: newTitle, updatedAt: now } : t))
+    );
+    setDirty(true);
+  }, []);
+
+  const handleDuplicateTab = useCallback(
+    (tabId: string) => {
+      const source = tabs.find((t) => t.id === tabId);
+      if (!source) return;
+      const dup: NoteTab = {
+        id: createTabId(),
+        title: `${source.title} (Copy)`,
+        content: source.content,
+        updatedAt: Date.now(),
+      };
+      const idx = tabs.findIndex((t) => t.id === tabId);
+      setTabs((prev) => [...prev.slice(0, idx + 1), dup, ...prev.slice(idx + 1)]);
+      setActiveTabId(dup.id);
+      setDirty(true);
+    },
+    [tabs]
+  );
+
+  const handleDeleteTab = useCallback(
+    (tabId: string) => {
+      const idx = tabs.findIndex((t) => t.id === tabId);
+      if (idx === -1) return;
+      const target = tabs[idx];
+
+      if (tabs.length === 1) {
+        const snapshot = { tab: { ...target }, index: 0, prevActiveId: target.id };
+        const resetTab: NoteTab = {
+          id: target.id,
+          title: 'Untitled',
+          content: '',
+          updatedAt: Date.now(),
+        };
+        setTabs([resetTab]);
+        setDirty(true);
+        if (target.content.trim() || target.title !== 'Untitled') {
+          setDeletedUndo(snapshot);
+        }
+        return;
+      }
+
+      const prevActiveId = activeTabId;
+      const nextTabs = tabs.filter((t) => t.id !== tabId);
+      setTabs(nextTabs);
+      if (activeTabId === tabId) {
+        const fallback = nextTabs[Math.max(0, idx - 1)] ?? nextTabs[0];
+        setActiveTabId(fallback.id);
+      }
+      setDirty(true);
+      setDeletedUndo({ tab: target, index: idx, prevActiveId });
+    },
+    [activeTabId, tabs]
+  );
+
+  // Auto-dismiss undo toast after 6 seconds
+  useEffect(() => {
+    if (!deletedUndo) return;
+    const timer = window.setTimeout(() => setDeletedUndo(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [deletedUndo]);
+
+  const handleUndoDelete = () => {
+    if (!deletedUndo) return;
+    setTabs((prev) => {
+      if (prev.length === 1 && prev[0].id === deletedUndo.tab.id) {
+        return [deletedUndo.tab];
+      }
+      const next = [...prev];
+      next.splice(Math.min(deletedUndo.index, next.length), 0, deletedUndo.tab);
+      return next;
+    });
+    setActiveTabId(deletedUndo.tab.id);
+    setDeletedUndo(null);
+    setDirty(true);
+  };
+
+  // Global & configurable keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void performSave();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l' && sessionSecrets) {
+        e.preventDefault();
+        onLock();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === '/') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'f' &&
+        (document.activeElement === editorRef.current || findOpen)
+      ) {
+        e.preventDefault();
+        setFindOpen(true);
+        return;
+      }
+      if (matchesShortcut(e, shortcuts.toggleSidebar)) {
+        e.preventDefault();
+        if (window.innerWidth < 768) {
+          setMobileSidebarOpen((v) => !v);
+        } else {
+          setSidebarOpen((v) => !v);
+        }
+        return;
+      }
+      if (matchesShortcut(e, shortcuts.searchNotes)) {
+        e.preventDefault();
+        if (window.innerWidth < 768) {
+          setMobileSidebarOpen(true);
+        } else {
+          setSidebarOpen(true);
+        }
+        window.requestAnimationFrame(() => searchInputRef.current?.focus());
+        return;
+      }
+      if (matchesShortcut(e, shortcuts.newNote)) {
+        e.preventDefault();
+        handleAddTab();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [findOpen, handleAddTab, onLock, performSave, sessionSecrets, shortcuts]);
+
+  // Debounced auto-save when unlocked
+  useEffect(() => {
+    if (
+      !autoSave ||
+      !dirty ||
+      !sessionSecrets ||
+      isNew ||
+      saving ||
+      reloading ||
+      conflictOpen ||
+      reloadConfirmOpen ||
+      changePwOpen ||
+      deleteOpen
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void performSave();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoSave,
+    dirty,
+    sessionSecrets,
+    isNew,
+    saving,
+    reloading,
+    conflictOpen,
+    reloadConfirmOpen,
+    changePwOpen,
+    deleteOpen,
+    performSave,
+  ]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [dirty]);
+
+  // Sidebar drag resize
+  const startSidebarResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(380, Math.max(200, startW + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleContentChange = (nextContent: string) => {
+    const now = Date.now();
+    setTabs((prev) =>
+      prev.map((t) => (t.id === activeTab.id ? { ...t, content: nextContent, updatedAt: now } : t))
+    );
+    setDirty(true);
+  };
+
+  const applyEditResult = useCallback(
+    (result: EditResult) => {
+      const now = Date.now();
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTab.id ? { ...t, content: result.text, updatedAt: now } : t))
+      );
+      setDirty(true);
+      window.requestAnimationFrame(() => {
+        const el = editorRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(result.selectionStart, result.selectionEnd);
+        setHasSelection(result.selectionStart !== result.selectionEnd);
+      });
+    },
+    [activeTab.id]
+  );
+
+  const runWrap = useCallback(
+    (before: string, after = before, placeholder = 'text') => {
+      const el = editorRef.current;
+      const start = el?.selectionStart ?? activeTab.content.length;
+      const end = el?.selectionEnd ?? activeTab.content.length;
+      applyEditResult(wrapSelection(activeTab.content, start, end, before, after, placeholder));
+    },
+    [activeTab.content, applyEditResult]
+  );
+
+  const runLinePrefix = useCallback(
+    (prefix: string) => {
+      const el = editorRef.current;
+      const start = el?.selectionStart ?? activeTab.content.length;
+      const end = el?.selectionEnd ?? activeTab.content.length;
+      applyEditResult(toggleLinePrefix(activeTab.content, start, end, prefix));
+    },
+    [activeTab.content, applyEditResult]
+  );
+
+  const runInsertBlock = useCallback(
+    (template: string, cursorOffset?: number) => {
+      const el = editorRef.current;
+      const start = el?.selectionStart ?? activeTab.content.length;
+      const end = el?.selectionEnd ?? activeTab.content.length;
+      applyEditResult(insertBlockTemplate(activeTab.content, start, end, template, cursorOffset));
+    },
+    [activeTab.content, applyEditResult]
+  );
+
+  const handleFormatCurrentNote = useCallback(() => {
+    const formatted = formatObsidianNote(activeTab.content);
+    if (formatted !== activeTab.content) {
+      handleContentChange(formatted);
+      showTempNotice('Note formatted');
+    } else {
+      showTempNotice('Already formatted');
+    }
+    if (mode === 'edit' && window.innerWidth >= 768 && formatted.trim()) {
+      setMode('split');
+    }
+  }, [activeTab.content, mode, showTempNotice]);
+
+  const handleEditorPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!autoFormatPaste) return;
+    const pasted = e.clipboardData.getData('text/plain');
+    if (!pasted || !looksLikeObsidianOrMarkdown(pasted)) return;
+
+    e.preventDefault();
+    const formattedPaste = formatObsidianNote(pasted);
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? activeTab.content.length;
+    const end = el.selectionEnd ?? activeTab.content.length;
+    const nextText = activeTab.content.slice(0, start) + formattedPaste + activeTab.content.slice(end);
+    const caret = start + formattedPaste.length;
+
+    applyEditResult({
+      text: nextText,
+      selectionStart: caret,
+      selectionEnd: caret,
+    });
+
+    if (mode === 'edit' && window.innerWidth >= 768) {
+      setMode('split');
+    }
+    showTempNotice('Formatted Obsidian note');
+  };
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!(e.metaKey || e.ctrlKey)) return;
+    const key = e.key.toLowerCase();
+    if (key === 'b') {
+      e.preventDefault();
+      runWrap('**', '**', 'bold');
+    } else if (key === 'i') {
+      e.preventDefault();
+      runWrap('*', '*', 'italic');
+    } else if (key === 'k') {
+      return; // Let global Cmd+K open Command Palette
+    } else if (e.shiftKey && key === 'h') {
+      e.preventDefault();
+      runWrap('==', '==', 'highlight');
+    }
+  };
+
+  const updateSelectionState = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    setHasSelection(el.selectionStart !== el.selectionEnd);
+  };
+
+  const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = (e.target as HTMLElement).closest('a[data-wikilink]') as HTMLAnchorElement | null;
+    if (!target) return;
+    e.preventDefault();
+    const linkName = target.getAttribute('data-wikilink')?.trim();
+    if (!linkName) return;
+
+    const existing = tabs.find((t) => t.title.toLowerCase() === linkName.toLowerCase());
+    if (existing) {
+      setActiveTabId(existing.id);
+      return;
+    }
+    const newTab: NoteTab = {
+      id: createTabId(),
+      title: linkName,
+      content: `# ${linkName}\n\n`,
+      updatedAt: Date.now(),
+    };
+    setTabs((prev) => [newTab, ...prev]);
+    setActiveTabId(newTab.id);
+    setDirty(true);
+    showTempNotice(`Opened [[${linkName}]]`);
+  };
+
+  const handleCreateFirstEncryption = async (e: FormEvent) => {
+    e.preventDefault();
+    if (newPadPassword.length < 4) {
+      setSetPasswordError('Use at least 4 characters.');
+      return;
+    }
+    if (newPadPassword !== newPadConfirm) {
+      setSetPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setSetPasswordError(null);
+    setSaving(true);
+    try {
+      const salt = generateSalt();
+      const secrets = await derivePadSecrets(newPadPassword, salt);
+      const payload = buildPayload();
+      const { iv, ciphertext } = await encryptPadPayload(payload, secrets.encKey, slug);
+      const res = await createPad(slug, {
+        salt,
+        iv,
+        ciphertext,
+        verifier: secrets.verifier,
+      });
+
+      setVersion(res.version);
+      setLastUpdatedAt(res.updatedAt);
+      setDirty(false);
+      setSetPasswordOpen(false);
+      setNewPadPassword('');
+      setNewPadConfirm('');
+      onSavedNewPad({ salt, ...secrets }, res.version, res.updatedAt);
+    } catch (err) {
+      setSetPasswordError(err instanceof Error ? err.message : 'Failed to save encrypted workspace.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!sessionSecrets) return;
+    if (nextPassword.length < 4) {
+      setChangePwError('Use at least 4 characters.');
+      return;
+    }
+    if (nextPassword !== nextPasswordConfirm) {
+      setChangePwError('Passwords do not match.');
+      return;
+    }
+
+    setChangePwError(null);
+    setChangingPw(true);
+    try {
+      const newSalt = generateSalt();
+      const newSecrets = await derivePadSecrets(nextPassword, newSalt);
+      const payload = buildPayload();
+      const { iv, ciphertext } = await encryptPadPayload(payload, newSecrets.encKey, slug);
+
+      const res = await updatePad(slug, {
+        salt: newSalt,
+        iv,
+        ciphertext,
+        verifier: sessionSecrets.verifier,
+        newVerifier: newSecrets.verifier,
+        expectedVersion: version ?? undefined,
+      });
+
+      setVersion(res.version);
+      setLastUpdatedAt(res.updatedAt);
+      setDirty(false);
+      setChangePwOpen(false);
+      setNextPassword('');
+      setNextPasswordConfirm('');
+      onUpdatedPad(res.version, res.updatedAt, { salt: newSalt, ...newSecrets });
+    } catch (err) {
+      setChangePwError(err instanceof Error ? err.message : 'Unable to change password.');
+    } finally {
+      setChangingPw(false);
+    }
+  };
+
+  const handleDeletePad = async () => {
+    if (!sessionSecrets) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deletePad(slug, sessionSecrets.verifier);
+      setDeleteOpen(false);
+      onDeletedPad();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete workspace.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const updateShortcut = (key: keyof ShortcutConfig, value: string) => {
+    setShortcuts((prev) => {
+      const next = { ...prev, [key]: value };
+      try {
+        window.localStorage.setItem('cipherpad:shortcuts', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const paletteCommands: PaletteCommand[] = useMemo(
+    () => [
+      { id: 'new-note', label: 'New Note', shortcut: shortcuts.newNote, action: handleAddTab },
+      {
+        id: 'save',
+        label: sessionSecrets ? 'Save Workspace' : 'Encrypt & Save Workspace',
+        shortcut: 'Cmd/Ctrl+S',
+        action: () => void performSave(),
+      },
+      { id: 'reload', label: 'Reload From Server', action: handleReloadClick },
+      {
+        id: 'toggle-sidebar',
+        label: sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar',
+        shortcut: shortcuts.toggleSidebar,
+        action: () => setSidebarOpen((v) => !v),
+      },
+      {
+        id: 'find',
+        label: 'Find in Note',
+        shortcut: 'Cmd/Ctrl+F',
+        action: () => setFindOpen(true),
+      },
+      {
+        id: 'format',
+        label: 'Format Obsidian / Markdown Note',
+        action: handleFormatCurrentNote,
+      },
+      { id: 'mode-edit', label: 'Switch to Write Mode', action: () => setMode('edit') },
+      { id: 'mode-split', label: 'Switch to Split Mode', action: () => setMode('split') },
+      { id: 'mode-read', label: 'Switch to Read Mode', action: () => setMode('preview') },
+      {
+        id: 'full-width',
+        label: fullWidth ? 'Use Reading Width (760px)' : 'Use Full Editor Width',
+        action: () => setFullWidth((w) => !w),
+      },
+      { id: 'theme', label: 'Toggle Light / Dark Theme', action: onToggleTheme },
+      { id: 'settings', label: 'Workspace Settings', action: () => setSettingsOpen(true) },
+      {
+        id: 'shortcuts',
+        label: 'Keyboard Shortcuts',
+        shortcut: 'Cmd/Ctrl+/',
+        action: () => setShortcutsOpen(true),
+      },
+      ...(sessionSecrets
+        ? [{ id: 'lock', label: 'Lock Workspace', shortcut: 'Cmd/Ctrl+Shift+L', action: onLock }]
+        : []),
+    ],
+    [
+      fullWidth,
+      handleAddTab,
+      handleFormatCurrentNote,
+      handleReloadClick,
+      onLock,
+      onToggleTheme,
+      performSave,
+      sessionSecrets,
+      shortcuts,
+      sidebarOpen,
+    ]
+  );
+
+  const editorStyle = {
+    fontSize: `${fontSize}px`,
+    lineHeight: 1.7,
+  };
+
+  const editorFontFamilyClass =
+    writingFont === 'serif'
+      ? 'font-editorial'
+      : writingFont === 'mono'
+        ? 'font-mono'
+        : 'font-sans';
+
+  return (
+    <div className="flex h-full flex-col bg-[var(--bg)] text-[var(--fg)]">
+      {/* Compact Native Top Toolbar (48px) */}
+      <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2.5 sm:px-3.5 pt-safe">
+        <div className="flex h-full items-center justify-between gap-2">
+          {/* Left: Sidebar toggle + Wordmark + Workspace Slug + Sync Status */}
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (window.innerWidth < 768) {
+                  setMobileSidebarOpen((v) => !v);
+                } else {
+                  setSidebarOpen((v) => !v);
+                }
+              }}
+              title={`Toggle sidebar (${shortcuts.toggleSidebar})`}
+              aria-label="Toggle sidebar"
+              className="cursor-pointer inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <PanelLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onBackHome}
+              title="Back to CipherPad home"
+              className="cursor-pointer hidden items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] font-semibold tracking-tight text-[var(--fg)] transition-colors duration-150 hover:bg-[var(--surface-hover)] sm:inline-flex"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+              <span>CipherPad</span>
+            </button>
+
+            <span className="hidden h-3.5 w-px bg-[var(--border)] sm:inline-block" aria-hidden="true" />
+
+            <span className="truncate font-mono text-[12.5px] font-medium text-[var(--fg)] max-w-[120px] sm:max-w-[200px]">
+              /{slug}
+            </span>
+
+            {/* Sync / Save Status Pill */}
+            <span className="hidden items-center gap-1.5 rounded-md px-2 py-0.5 text-[11.5px] text-[var(--fg-muted)] lg:inline-flex">
+              {!isOnline ? (
+                <>
+                  <WifiOff className="h-3 w-3 text-[var(--warn)]" aria-hidden="true" />
+                  <span className="text-[var(--warn)]">Offline</span>
+                </>
+              ) : reloading ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>Reloading</span>
+                </>
+              ) : reloadedNotice ? (
+                <span className="text-[var(--ok)]">Reloaded</span>
+              ) : saving ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>Saving</span>
+                </>
+              ) : justSaved ? (
+                <span className="text-[var(--ok)]">Saved</span>
+              ) : !sessionSecrets ? (
+                <span className="text-[var(--warn)]">Unencrypted draft</span>
+              ) : dirty ? (
+                <span className="text-[var(--warn)]">Unsaved</span>
+              ) : (
+                <span className="text-[var(--ok)]">Synced</span>
+              )}
+            </span>
+          </div>
+
+          {/* Right: Mode + Search/Command + Copy + Reload + Save + Lock + More + Theme */}
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            {/* Write / Split / Read Switcher */}
+            <div
+              role="group"
+              aria-label="Editor view mode"
+              className="inline-flex rounded-md border border-[var(--border)] bg-[var(--sidebar)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setMode('edit')}
+                aria-pressed={mode === 'edit'}
+                title="Write mode"
+                aria-label="Write mode"
+                className={`cursor-pointer inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] font-medium transition-colors duration-150 ${
+                  mode === 'edit'
+                    ? 'bg-[var(--surface)] text-[var(--fg)] shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                <Edit3 className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden md:inline">Write</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('split')}
+                aria-pressed={mode === 'split'}
+                title="Split preview"
+                className={`cursor-pointer hidden h-6 items-center gap-1 rounded px-2 text-[12px] font-medium transition-colors duration-150 sm:inline-flex ${
+                  mode === 'split'
+                    ? 'bg-[var(--surface)] text-[var(--fg)] shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                <Columns2 className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden md:inline">Split</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('preview')}
+                aria-pressed={mode === 'preview'}
+                title="Read mode"
+                aria-label="Read mode"
+                className={`cursor-pointer inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] font-medium transition-colors duration-150 ${
+                  mode === 'preview'
+                    ? 'bg-[var(--surface)] text-[var(--fg)] shadow-xs'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                }`}
+              >
+                <Eye className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden md:inline">Read</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              title="Command palette (Cmd/Ctrl+K)"
+              aria-label="Open command palette"
+              className="cursor-pointer hidden h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] sm:inline-flex"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              title="Copy workspace link"
+              aria-label="Copy workspace link"
+              className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+            >
+              {copiedUrl ? (
+                <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleReloadClick}
+              disabled={reloading || saving}
+              title="Reload from server"
+              aria-label="Reload from server"
+              className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] disabled:opacity-45"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${reloading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void performSave()}
+              disabled={saving || (Boolean(sessionSecrets) && !dirty)}
+              title={sessionSecrets ? 'Save (Cmd/Ctrl+S)' : 'Encrypt & Save (Cmd/Ctrl+S)'}
+              className="cursor-pointer inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-[var(--accent)] px-2.5 text-[12px] font-medium text-[var(--on-accent)] transition-colors duration-150 hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--sidebar)] disabled:text-[var(--fg-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline lg:hidden">Save</span>
+              <span className="hidden lg:inline">
+                {sessionSecrets ? 'Save' : 'Encrypt & Save'}
+              </span>
+            </button>
+
+            {sessionSecrets && (
+              <button
+                type="button"
+                onClick={onLock}
+                title="Lock workspace (Cmd/Ctrl+Shift+L)"
+                aria-label="Lock workspace"
+                className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            {/* More Actions Menu */}
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                aria-label="More actions"
+                title="More actions"
+                className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+              >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-30 mt-1.5 w-56 max-w-[calc(100vw-1rem)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
+                >
+                  {(mode === 'edit' || mode === 'split') && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setShowFormatToolbar((v) => !v);
+                      }}
+                      className="cursor-pointer flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                    >
+                      <span>{showFormatToolbar ? 'Hide Formatting Bar' : 'Show Formatting Bar'}</span>
+                      <span className="font-mono text-[11px] text-[var(--fg-muted)]">Aa</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setFindOpen((v) => !v);
+                    }}
+                    className="cursor-pointer flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <span>Find in Note</span>
+                    <span className="font-mono text-[11px] text-[var(--fg-muted)]">⌘F</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      handleFormatCurrentNote();
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                    <span>Format Obsidian Note</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setFullWidth((w) => !w);
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    {fullWidth ? (
+                      <Minimize2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    ) : (
+                      <Maximize2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    )}
+                    <span>{fullWidth ? 'Reading Width (760px)' : 'Full Editor Width'}</span>
+                  </button>
+
+                  <div className="my-1 border-t border-[var(--border)]" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      const safeTitle =
+                        activeTab.title.toLowerCase().replace(/[^a-z0-9-_]+/g, '-') || 'note';
+                      downloadFile(`${slug}-${safeTitle}.md`, activeTab.content, 'text/markdown');
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Export Note (.md)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      downloadFile(
+                        `${slug}-backup.json`,
+                        JSON.stringify(buildPayload(), null, 2),
+                        'application/json'
+                      );
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Export Workspace (.json)</span>
+                  </button>
+
+                  <div className="my-1 border-t border-[var(--border)]" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Workspace Settings</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShortcutsOpen(true);
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Keyboard className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Keyboard Shortcuts</span>
+                  </button>
+
+                  {sessionSecrets && (
+                    <>
+                      <div className="my-1 border-t border-[var(--border)]" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setChangePwError(null);
+                          setChangePwOpen(true);
+                        }}
+                        className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                      >
+                        <KeyRound className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                        <span>Change Password</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setDeleteError(null);
+                          setDeleteOpen(true);
+                        }}
+                        className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Delete Workspace</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          </div>
+        </div>
+      </header>
+
+      {/* Error / Offline Strip */}
+      {(!isOnline || saveError) && (
+        <div
+          role="alert"
+          className={`flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-1.5 text-[12px] ${
+            saveError
+              ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+              : 'bg-[var(--warn-soft)] text-[var(--warn)]'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {saveError ? (
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {saveError || 'You are offline. Changes remain in memory until connection resumes.'}
+            </span>
+          </div>
+          {saveError && (
+            <button
+              type="button"
+              onClick={() => setSaveError(null)}
+              aria-label="Dismiss error"
+              className="cursor-pointer rounded p-0.5 hover:opacity-75"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Main Desktop Shell: Left Sidebar + Editor Canvas */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar
+          slug={slug}
+          tabs={tabs}
+          activeTabId={activeTab.id}
+          open={sidebarOpen}
+          mobileOpen={mobileSidebarOpen}
+          width={sidebarWidth}
+          searchQuery={searchQuery}
+          searchInputRef={searchInputRef}
+          onSearchChange={setSearchQuery}
+          onSelectTab={setActiveTabId}
+          onCreateTab={handleAddTab}
+          onRenameTab={handleRenameTab}
+          onDuplicateTab={handleDuplicateTab}
+          onDeleteTab={handleDeleteTab}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+          onStartResize={startSidebarResize}
+        />
+
+        {/* Editor & Preview Column */}
+        <div className="relative flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+          <FindInNoteBar
+            open={findOpen}
+            content={activeTab.content}
+            onClose={() => {
+              setFindOpen(false);
+              editorRef.current?.focus();
+            }}
+            onSelectMatch={(start, end) => {
+              if (mode === 'preview') setMode('edit');
+              window.requestAnimationFrame(() => {
+                const el = editorRef.current;
+                if (!el) return;
+                el.focus();
+                el.setSelectionRange(start, end);
+              });
+            }}
+          />
+
+          <main className="relative flex min-h-0 flex-1 overflow-hidden">
+            <div
+              className={`grid h-full w-full ${
+                mode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+              }`}
+            >
+              {(mode === 'edit' || mode === 'split') && (
+                <div
+                  className={`flex h-full min-h-0 min-w-0 flex-col overflow-y-auto ${
+                    mode === 'split'
+                      ? 'border-b border-[var(--border)] md:border-b-0 md:border-r'
+                      : ''
+                  }`}
+                >
+                  <div
+                    className={`mx-auto flex w-full flex-1 flex-col px-5 pt-6 pb-16 sm:px-8 sm:pt-8 ${
+                      fullWidth || mode === 'split' ? 'max-w-none' : 'max-w-[760px]'
+                    }`}
+                  >
+                    {/* Editable Note Title */}
+                    <input
+                      type="text"
+                      value={activeTab.title}
+                      onChange={(e) => handleRenameTab(activeTab.id, e.target.value)}
+                      placeholder="Note title"
+                      aria-label="Note title"
+                      className="mb-3 w-full bg-transparent text-[22px] font-semibold tracking-tight text-[var(--fg)] placeholder:text-[var(--fg-muted)]/45 focus:outline-none sm:text-[24px]"
+                    />
+
+                    <label htmlFor="cipherpad-editor" className="sr-only">
+                      Note body for {activeTab.title}
+                    </label>
+                    <textarea
+                      ref={editorRef}
+                      id="cipherpad-editor"
+                      value={activeTab.content}
+                      onChange={(e) => handleContentChange(e.target.value)}
+                      onPaste={handleEditorPaste}
+                      onKeyDown={handleEditorKeyDown}
+                      onSelect={updateSelectionState}
+                      onKeyUp={updateSelectionState}
+                      onMouseUp={updateSelectionState}
+                      onBlur={() => {
+                        // Delay clearing so clicks on SelectionToolbar succeed cleanly
+                        window.setTimeout(() => {
+                          if (document.activeElement !== editorRef.current) {
+                            setHasSelection(false);
+                          }
+                        }, 150);
+                      }}
+                      placeholder="Start writing or paste Obsidian / LaTeX notes..."
+                      spellCheck
+                      style={editorStyle}
+                      className={`min-h-[320px] w-full flex-1 resize-none bg-transparent text-[var(--fg)] placeholder:text-[var(--fg-muted)]/45 focus:outline-none ${editorFontFamilyClass}`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {(mode === 'preview' || mode === 'split') && (
+                <div
+                  onClick={handlePreviewClick}
+                  className="h-full min-w-0 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8"
+                >
+                  <div
+                    className={`mx-auto ${
+                      fullWidth || mode === 'split' ? 'max-w-none' : 'max-w-[760px]'
+                    }`}
+                  >
+                    {mode === 'preview' && (
+                      <h1 className="mb-4 text-[24px] font-semibold tracking-tight text-[var(--fg)]">
+                        {activeTab.title || 'Untitled'}
+                      </h1>
+                    )}
+                    {activeTab.content.trim() ? (
+                      <div
+                        className={`prose-cipher ${
+                          writingFont === 'serif'
+                            ? 'prose-serif'
+                            : writingFont === 'mono'
+                              ? 'prose-mono'
+                              : ''
+                        }`}
+                        style={{ fontSize: `${fontSize}px`, lineHeight: 1.7 }}
+                        dangerouslySetInnerHTML={{ __html: renderedMarkdown }}
+                      />
+                    ) : (
+                      <p className="py-12 text-center text-[13px] text-[var(--fg-muted)]">
+                        Nothing to preview yet.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Contextual Formatting Toolbar (appears on selection or Aa toggle) */}
+            {(hasSelection || showFormatToolbar) && (mode === 'edit' || mode === 'split') && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+                <div className="pointer-events-auto">
+                  <SelectionToolbar
+                    visible
+                    onWrap={runWrap}
+                    onLinePrefix={runLinePrefix}
+                    onInsertBlock={runInsertBlock}
+                    onFormatNote={handleFormatCurrentNote}
+                  />
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Undo Delete Toast */}
+          {deletedUndo && (
+            <div className="absolute right-4 bottom-10 z-30 flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-[12.5px] shadow-popover">
+              <span>Deleted &ldquo;{deletedUndo.tab.title}&rdquo;</span>
+              <button
+                type="button"
+                onClick={handleUndoDelete}
+                className="cursor-pointer inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeletedUndo(null)}
+                aria-label="Dismiss undo"
+                className="cursor-pointer text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Subtle Bottom Status Bar */}
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--toolbar)] px-3 text-[11.5px] text-[var(--fg-muted)] sm:px-4 pb-safe">
+            <div className="flex items-center gap-3 truncate">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    sessionSecrets ? 'bg-[var(--ok)]' : 'bg-[var(--warn)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{sessionSecrets ? 'AES-256-GCM (Browser)' : 'Unencrypted draft'}</span>
+              </span>
+              <span className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline">
+                {saving
+                  ? 'Saving...'
+                  : dirty
+                    ? 'Unsaved changes'
+                    : lastUpdatedAt
+                      ? `Saved ${new Date(lastUpdatedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}`
+                      : 'Not saved yet'}
+              </span>
+              {formatNotice && <span className="text-[var(--ok)]">· {formatNotice}</span>}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-3">
+              <span>{stats.words} words</span>
+              <span className="hidden sm:inline">{stats.chars} chars</span>
+              <span className="capitalize">
+                {mode === 'edit' ? 'Write' : mode === 'preview' ? 'Read' : 'Split'}
+              </span>
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      {/* Command Palette (Cmd/Ctrl+K) */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        tabs={tabs}
+        commands={paletteCommands}
+        onSelectTab={(id) => {
+          setActiveTabId(id);
+          setMobileSidebarOpen(false);
+        }}
+      />
+
+      {/* Workspace Settings Modal */}
+      <Modal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="Workspace Settings"
+        description={`Preferences for /${slug} and editor display.`}
+      >
+        <div className="space-y-4 text-[13px]">
+          <div>
+            <span className="block text-[12px] font-medium text-[var(--fg-muted)]">
+              Editor typeface
+            </span>
+            <div className="mt-1.5 grid grid-cols-3 rounded-md border border-[var(--border)] bg-[var(--sidebar)] p-0.5">
+              {(['sans', 'serif', 'mono'] as WritingFont[]).map((fontKey) => (
+                <button
+                  key={fontKey}
+                  type="button"
+                  onClick={() => setWritingFont(fontKey)}
+                  className={`cursor-pointer rounded py-1.5 text-[12px] capitalize transition-colors ${
+                    writingFont === fontKey
+                      ? 'bg-[var(--surface)] font-medium text-[var(--fg)] shadow-xs'
+                      : 'text-[var(--fg-muted)]'
+                  }`}
+                >
+                  {fontKey}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-[12px]">
+              <span className="font-medium text-[var(--fg-muted)]">Editor font size</span>
+              <span className="font-mono text-[var(--fg)]">{fontSize}px</span>
+            </div>
+            <input
+              type="range"
+              min={14}
+              max={20}
+              step={1}
+              value={fontSize}
+              onChange={(e) => setFontSize(Number(e.target.value))}
+              aria-label="Editor font size"
+              className="mt-2 w-full accent-[var(--accent)]"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-md border border-[var(--border)] px-3 py-2">
+            <span>Full-width writing canvas</span>
+            <input
+              type="checkbox"
+              checked={fullWidth}
+              onChange={(e) => setFullWidth(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between rounded-md border border-[var(--border)] px-3 py-2">
+            <span>Auto-format Obsidian &amp; LaTeX paste</span>
+            <input
+              type="checkbox"
+              checked={autoFormatPaste}
+              onChange={(e) => setAutoFormatPaste(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+          </label>
+
+          {sessionSecrets && (
+            <label className="flex cursor-pointer items-center justify-between rounded-md border border-[var(--border)] px-3 py-2">
+              <span>Auto-save encrypted changes</span>
+              <input
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => setAutoSave(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+            </label>
+          )}
+        </div>
+      </Modal>
+
+      {/* Keyboard Shortcuts Reference & Config Modal */}
+      <Modal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        title="Keyboard Shortcuts"
+        description="Built-in and configurable workspace shortcuts."
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4 text-[13px]">
+          <div className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
+            {[
+              ['Command palette', 'Cmd/Ctrl + K'],
+              ['Save workspace', 'Cmd/Ctrl + S'],
+              ['Lock workspace', 'Cmd/Ctrl + Shift + L'],
+              ['Find in note', 'Cmd/Ctrl + F'],
+              ['Bold / Italic / Highlight', 'Cmd/Ctrl + B / I / Shift+H'],
+              ['Dismiss menu or dialog', 'Esc'],
+            ].map(([label, keys]) => (
+              <div key={label} className="flex items-center justify-between px-3 py-2">
+                <span className="text-[var(--fg)]">{label}</span>
+                <kbd className="rounded border border-[var(--border)] bg-[var(--sidebar)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
+                  {keys}
+                </kbd>
+              </div>
+            ))}
+          </div>
+
+          <div>
+            <p className="mb-2 text-[12px] font-medium text-[var(--fg-muted)]">
+              Configurable shortcuts
+            </p>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="sc-sidebar" className="text-[var(--fg)]">
+                  Toggle sidebar
+                </label>
+                <select
+                  id="sc-sidebar"
+                  value={shortcuts.toggleSidebar}
+                  onChange={(e) => updateShortcut('toggleSidebar', e.target.value)}
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[12px]"
+                >
+                  <option value="Mod+\">Cmd/Ctrl + \</option>
+                  <option value="Mod+B">Cmd/Ctrl + B</option>
+                  <option value="Alt+S">Alt + S</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="sc-search" className="text-[var(--fg)]">
+                  Search notes
+                </label>
+                <select
+                  id="sc-search"
+                  value={shortcuts.searchNotes}
+                  onChange={(e) => updateShortcut('searchNotes', e.target.value)}
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[12px]"
+                >
+                  <option value="Mod+Shift+F">Cmd/Ctrl + Shift + F</option>
+                  <option value="Alt+F">Alt + F</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="sc-new" className="text-[var(--fg)]">
+                  New note
+                </label>
+                <select
+                  id="sc-new"
+                  value={shortcuts.newNote}
+                  onChange={(e) => updateShortcut('newNote', e.target.value)}
+                  className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[12px]"
+                >
+                  <option value="Alt+N">Alt + N</option>
+                  <option value="Mod+Shift+N">Cmd/Ctrl + Shift + N</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Set Password Modal (First Encryption) */}
+      <Modal
+        open={setPasswordOpen}
+        onClose={() => setSetPasswordOpen(false)}
+        title="Encrypt & Save Workspace"
+        description={`Create a password for /${slug}. Encryption runs locally in your browser.`}
+      >
+        <form onSubmit={handleCreateFirstEncryption} className="space-y-4">
+          <PasswordInput
+            id="new-pad-pw"
+            label="Password"
+            value={newPadPassword}
+            onChange={(e) => setNewPadPassword(e.target.value)}
+            placeholder="Choose a strong password"
+            autoComplete="new-password"
+            autoFocus
+          />
+
+          <PasswordInput
+            id="new-pad-pw-confirm"
+            label="Confirm password"
+            value={newPadConfirm}
+            onChange={(e) => setNewPadConfirm(e.target.value)}
+            placeholder="Re-enter password"
+            autoComplete="new-password"
+          />
+
+          <p className="rounded-md border border-[var(--warn)]/30 bg-[var(--warn-soft)] px-3 py-2 text-[12px] leading-relaxed text-[var(--warn)]">
+            No recovery possible: CipherPad never transmits or stores your password. If you lose it,
+            encrypted notes cannot be recovered.
+          </p>
+
+          {setPasswordError && (
+            <p role="alert" className="text-[12.5px] font-medium text-[var(--danger)]">
+              {setPasswordError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setSetPasswordOpen(false)}
+              className="cursor-pointer rounded-md border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="cursor-pointer inline-flex items-center gap-2 rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            >
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              <span>Encrypt &amp; Save</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Change Password Modal */}
+      <Modal
+        open={changePwOpen}
+        onClose={() => setChangePwOpen(false)}
+        title="Change Password"
+        description="Re-encrypts all notes locally with a new key and write verifier."
+      >
+        <form onSubmit={handleChangePassword} className="space-y-4">
+          <PasswordInput
+            id="change-pw-next"
+            label="New password"
+            value={nextPassword}
+            onChange={(e) => setNextPassword(e.target.value)}
+            placeholder="Enter new password"
+            autoComplete="new-password"
+            autoFocus
+          />
+          <PasswordInput
+            id="change-pw-confirm"
+            label="Confirm new password"
+            value={nextPasswordConfirm}
+            onChange={(e) => setNextPasswordConfirm(e.target.value)}
+            placeholder="Re-enter new password"
+            autoComplete="new-password"
+          />
+
+          {changePwError && (
+            <p role="alert" className="text-[12.5px] font-medium text-[var(--danger)]">
+              {changePwError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setChangePwOpen(false)}
+              className="cursor-pointer rounded-md border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={changingPw}
+              className="cursor-pointer inline-flex items-center gap-2 rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            >
+              {changingPw && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              <span>Update Password</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Workspace Modal */}
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Delete Workspace"
+        description={`Permanently deletes /${slug} and all encrypted notes from the server.`}
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-2.5 rounded-md border border-[var(--danger)]/30 bg-[var(--danger-soft)] p-3 text-[12.5px] text-[var(--danger)]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <p>This action cannot be undone. Export a backup first if you need a copy.</p>
+          </div>
+
+          {deleteError && (
+            <p role="alert" className="text-[12.5px] font-medium text-[var(--danger)]">
+              {deleteError}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeleteOpen(false)}
+              className="cursor-pointer rounded-md border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleDeletePad}
+              disabled={deleting}
+              className="cursor-pointer inline-flex items-center gap-2 rounded-md bg-[var(--danger)] px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:opacity-90 disabled:opacity-60"
+            >
+              {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              <span>Delete Permanently</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Concurrent Conflict Modal */}
+      <Modal
+        open={conflictOpen}
+        onClose={() => setConflictOpen(false)}
+        title="Sync Conflict Detected"
+        description="This workspace was updated elsewhere since you opened it."
+      >
+        <div className="space-y-4 text-[13px] text-[var(--fg-muted)]">
+          <p>Reload the server version or overwrite it with your current changes.</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                setConflictOpen(false);
+                await performReload();
+              }}
+              className="cursor-pointer rounded-md border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Reload from server
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setConflictOpen(false);
+                if (!sessionSecrets) return;
+                setSaving(true);
+                try {
+                  const payload = buildPayload();
+                  const { iv, ciphertext } = await encryptPadPayload(
+                    payload,
+                    sessionSecrets.encKey,
+                    slug
+                  );
+                  const res = await updatePad(slug, {
+                    salt: sessionSecrets.salt,
+                    iv,
+                    ciphertext,
+                    verifier: sessionSecrets.verifier,
+                  });
+                  setVersion(res.version);
+                  setLastUpdatedAt(res.updatedAt);
+                  setDirty(false);
+                  onUpdatedPad(res.version, res.updatedAt);
+                } catch (err) {
+                  setSaveError(err instanceof Error ? err.message : 'Overwrite failed.');
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="cursor-pointer rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
+            >
+              Overwrite server copy
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Reload Confirmation Modal */}
+      <Modal
+        open={reloadConfirmOpen}
+        onClose={() => setReloadConfirmOpen(false)}
+        title="Reload From Server"
+        description="You have unsaved changes in this workspace."
+      >
+        <div className="space-y-4 text-[13px] text-[var(--fg-muted)]">
+          <p>Reloading discards your unsaved edits and loads the latest version from the server.</p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReloadConfirmOpen(false)}
+              className="cursor-pointer rounded-md border border-[var(--border)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Keep editing
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setReloadConfirmOpen(false);
+                await performReload();
+              }}
+              className="cursor-pointer rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
+            >
+              Discard &amp; Reload
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

@@ -1,0 +1,192 @@
+import type { PadPayload } from './types';
+
+export const PBKDF2_ITERATIONS = 310_000;
+const SALT_BYTES = 16;
+const IV_BYTES = 12;
+
+export class DecryptionError extends Error {
+  constructor(message = 'Incorrect password or corrupted pad data.') {
+    super(message);
+    this.name = 'DecryptionError';
+  }
+}
+
+export interface DerivedSecrets {
+  encKey: CryptoKey;
+  verifier: string;
+}
+
+export function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+export function fromBase64(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function generateSalt(): string {
+  const bytes = new Uint8Array(SALT_BYTES);
+  globalThis.crypto.getRandomValues(bytes);
+  return toBase64(bytes);
+}
+
+function getAad(slug: string): Uint8Array<ArrayBuffer> {
+  const encoded = new TextEncoder().encode(`cipherpad:v1:${slug}`);
+  const buffer = new ArrayBuffer(encoded.byteLength);
+  const view = new Uint8Array(buffer);
+  view.set(encoded);
+  return view;
+}
+
+export async function derivePadSecrets(
+  password: string,
+  saltBase64: string,
+  iterations = PBKDF2_ITERATIONS
+): Promise<DerivedSecrets> {
+  const subtle = globalThis.crypto.subtle;
+  const encoder = new TextEncoder();
+  const keyMaterial = await subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+
+  const saltBytes = fromBase64(saltBase64);
+  const derivedBits = await subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    512
+  );
+
+  const fullBytes = new Uint8Array(derivedBits);
+  const encKeyBytes = fullBytes.slice(0, 32);
+  const verifierBytes = fullBytes.slice(32, 64);
+
+  const encKey = await subtle.importKey(
+    'raw',
+    encKeyBytes,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+
+  return {
+    encKey,
+    verifier: toBase64(verifierBytes),
+  };
+}
+
+export async function encryptPadPayload(
+  payload: PadPayload,
+  encKey: CryptoKey,
+  slug: string
+): Promise<{ iv: string; ciphertext: string }> {
+  const subtle = globalThis.crypto.subtle;
+  const ivBuffer = new ArrayBuffer(IV_BYTES);
+  const iv = new Uint8Array(ivBuffer);
+  globalThis.crypto.getRandomValues(iv);
+
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const encrypted = await subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData: getAad(slug),
+    },
+    encKey,
+    plaintext
+  );
+
+  return {
+    iv: toBase64(iv),
+    ciphertext: toBase64(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptPadPayload(
+  ciphertextBase64: string,
+  ivBase64: string,
+  encKey: CryptoKey,
+  slug: string
+): Promise<PadPayload> {
+  const subtle = globalThis.crypto.subtle;
+  try {
+    const decrypted = await subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: fromBase64(ivBase64),
+        additionalData: getAad(slug),
+      },
+      encKey,
+      fromBase64(ciphertextBase64)
+    );
+
+    const json = new TextDecoder().decode(decrypted);
+    const parsed = JSON.parse(json) as PadPayload;
+    if (
+      !parsed ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.tabs) ||
+      parsed.tabs.length === 0
+    ) {
+      throw new DecryptionError('Decrypted payload has an invalid format.');
+    }
+    return parsed;
+  } catch (err) {
+    if (err instanceof DecryptionError) throw err;
+    throw new DecryptionError();
+  }
+}
+
+const WORDS_A = [
+  'amber', 'cedar', 'cinder', 'cobalt', 'drift', 'ember', 'frost', 'glacier',
+  'harbor', 'ivory', 'jasper', 'lunar', 'meadow', 'mist', 'nordic', 'onyx',
+  'quartz', 'ridge', 'sable', 'silver', 'slate', 'solstice', 'timber', 'velvet',
+];
+
+const WORDS_B = [
+  'atlas', 'beacon', 'brook', 'canyon', 'cipher', 'cloud', 'comet', 'delta',
+  'echo', 'falcon', 'fjord', 'haven', 'horizon', 'isle', 'lantern', 'ledger',
+  'lotus', 'nimbus', 'orbit', 'pebble', 'pulse', 'quill', 'summit', 'vault',
+];
+
+export function generateRandomSlug(): string {
+  const rand = new Uint32Array(3);
+  globalThis.crypto.getRandomValues(rand);
+  const a = WORDS_A[rand[0] % WORDS_A.length];
+  const b = WORDS_B[rand[1] % WORDS_B.length];
+  const num = String(1000 + (rand[2] % 9000));
+  return `${a}-${b}-${num}`;
+}
+
+export function normalizeClientSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9._-]/g, '');
+}
+
+export function isValidSlug(slug: string): boolean {
+  const reserved = new Set(['api', 'assets', 'health', 'favicon.ico', 'robots.txt']);
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(slug) && !reserved.has(slug);
+}

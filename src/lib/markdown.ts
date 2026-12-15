@@ -1,0 +1,329 @@
+import DOMPurify from 'dompurify';
+import katex from 'katex';
+import { Marked, type TokenizerAndRendererExtension } from 'marked';
+
+const CALLOUT_LABELS: Record<string, string> = {
+  note: 'NOTE',
+  info: 'INFO',
+  tip: 'TIP',
+  hint: 'TIP',
+  important: 'IMPORTANT',
+  warning: 'WARNING',
+  caution: 'WARNING',
+  attention: 'WARNING',
+  danger: 'DANGER',
+  error: 'ERROR',
+  bug: 'BUG',
+  example: 'EXAMPLE',
+  quote: 'QUOTE',
+  cite: 'QUOTE',
+  abstract: 'SUMMARY',
+  summary: 'SUMMARY',
+  tldr: 'TL;DR',
+  todo: 'TODO',
+  success: 'SUCCESS',
+  check: 'DONE',
+  done: 'DONE',
+  question: 'QUESTION',
+  help: 'HELP',
+  faq: 'FAQ',
+  failure: 'FAILURE',
+  fail: 'FAIL',
+  missing: 'MISSING',
+};
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getCalloutTone(type: string): string {
+  const t = type.toLowerCase();
+  if (['tip', 'hint', 'important', 'success', 'check', 'done'].includes(t)) return 'success';
+  if (['warning', 'caution', 'attention', 'question', 'help', 'faq'].includes(t)) return 'warn';
+  if (['danger', 'error', 'bug', 'failure', 'fail', 'missing'].includes(t)) return 'danger';
+  if (['quote', 'cite', 'example'].includes(t)) return 'neutral';
+  return 'info';
+}
+
+function extractFrontmatter(markdown: string): {
+  propertiesHtml: string;
+  body: string;
+} {
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) {
+    return { propertiesHtml: '', body: markdown };
+  }
+
+  const yamlBlock = match[1];
+  const body = markdown.slice(match[0].length);
+  const rows: Array<{ key: string; value: string }> = [];
+  const lines = yamlBlock.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const kv = lines[i].match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    const key = kv[1];
+    let value = kv[2].trim();
+
+    if (!value) {
+      const listItems: string[] = [];
+      while (i + 1 < lines.length && /^\s*-\s+(.+)$/.test(lines[i + 1])) {
+        i++;
+        const itemMatch = lines[i].match(/^\s*-\s+(.+)$/);
+        if (itemMatch) listItems.push(itemMatch[1].trim());
+      }
+      value = listItems.join(', ');
+    }
+
+    rows.push({ key, value: value || '—' });
+  }
+
+  if (rows.length === 0) {
+    return { propertiesHtml: '', body };
+  }
+
+  const rowsHtml = rows
+    .map(
+      ({ key, value }) =>
+        `<div class="obsidian-prop-row"><span class="obsidian-prop-key">${escapeHtml(key)}</span><span class="obsidian-prop-val">${escapeHtml(value)}</span></div>`
+    )
+    .join('');
+
+  return {
+    propertiesHtml: `<div class="obsidian-properties"><div class="obsidian-properties-header">PROPERTIES</div>${rowsHtml}</div>`,
+    body,
+  };
+}
+
+interface MathRenderContext {
+  nonce: string;
+  slots: Array<{ expr: string; displayMode: boolean }>;
+}
+
+let activeMathCtx: MathRenderContext | null = null;
+
+function pushMathSlot(expr: string, displayMode: boolean): string {
+  if (!activeMathCtx) return escapeHtml(expr);
+  const idx = activeMathCtx.slots.length;
+  activeMathCtx.slots.push({ expr, displayMode });
+  return `KATEXSLOT_${activeMathCtx.nonce}_${idx}_END`;
+}
+
+const blockMathExtension: TokenizerAndRendererExtension = {
+  name: 'blockMath',
+  level: 'block',
+  start(src) {
+    return src.indexOf('$$');
+  },
+  tokenizer(src) {
+    const match = src.match(/^\$\$([\s\S]+?)\$\$(?:[ \t]*(?:\r?\n|$))/);
+    if (!match) return undefined;
+    const expr = match[1].trim();
+    if (!expr) return undefined;
+    return {
+      type: 'blockMath',
+      raw: match[0],
+      expr,
+    };
+  },
+  renderer(token) {
+    const tokenPlaceholder = pushMathSlot(String(token.expr ?? ''), true);
+    return `<div class="obsidian-math-block">${tokenPlaceholder}</div>\n`;
+  },
+};
+
+const inlineMathExtension: TokenizerAndRendererExtension = {
+  name: 'inlineMath',
+  level: 'inline',
+  start(src) {
+    return src.indexOf('$');
+  },
+  tokenizer(src) {
+    // Support inline $$...$$ as well as $...$
+    const doubleMatch = src.match(/^\$\$([^\n]+?)\$\$/);
+    if (doubleMatch && doubleMatch[1].trim()) {
+      return {
+        type: 'inlineMath',
+        raw: doubleMatch[0],
+        expr: doubleMatch[1].trim(),
+        displayMode: false,
+      };
+    }
+
+    const singleMatch = src.match(/^\$(?!\s|\$)((?:\\\$|[^$\n])+?)(?<!\s)\$(?!\d)/);
+    if (!singleMatch || !singleMatch[1].trim()) return undefined;
+    return {
+      type: 'inlineMath',
+      raw: singleMatch[0],
+      expr: singleMatch[1].trim(),
+      displayMode: false,
+    };
+  },
+  renderer(token) {
+    return pushMathSlot(String(token.expr ?? ''), Boolean(token.displayMode));
+  },
+};
+
+const obsidianHighlightExtension: TokenizerAndRendererExtension = {
+  name: 'obsidianHighlight',
+  level: 'inline',
+  start(src) {
+    return src.indexOf('==');
+  },
+  tokenizer(src) {
+    const match = src.match(/^==([^\n=]+?)==/);
+    if (!match) return undefined;
+    return {
+      type: 'obsidianHighlight',
+      raw: match[0],
+      text: match[1],
+      tokens: this.lexer.inlineTokens(match[1]),
+    };
+  },
+  renderer(token) {
+    return `<mark class="obsidian-mark">${this.parser.parseInline(token.tokens ?? [])}</mark>`;
+  },
+};
+
+const obsidianWikiLinkExtension: TokenizerAndRendererExtension = {
+  name: 'obsidianWikiLink',
+  level: 'inline',
+  start(src) {
+    return src.indexOf('[[');
+  },
+  tokenizer(src) {
+    const match = src.match(/^\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/);
+    if (!match) return undefined;
+    const target = match[1].trim();
+    const label = (match[2] ?? match[1]).trim();
+    return {
+      type: 'obsidianWikiLink',
+      raw: match[0],
+      target,
+      label,
+    };
+  },
+  renderer(token) {
+    const target = String(token.target ?? '');
+    const label = String(token.label ?? '');
+    return `<a href="#wikilink" class="obsidian-wikilink" data-wikilink="${escapeHtml(target)}">[[${escapeHtml(label)}]]</a>`;
+  },
+};
+
+const obsidianTagExtension: TokenizerAndRendererExtension = {
+  name: 'obsidianTag',
+  level: 'inline',
+  start(src) {
+    const idx = src.search(/(?:^|\s)#[A-Za-z]/);
+    if (idx === -1) return -1;
+    return src[idx] === '#' ? idx : idx + 1;
+  },
+  tokenizer(src) {
+    const match = src.match(/^#([A-Za-z][A-Za-z0-9_/-]*)/);
+    if (!match) return undefined;
+    return {
+      type: 'obsidianTag',
+      raw: match[0],
+      tag: match[1],
+    };
+  },
+  renderer(token) {
+    const tag = String(token.tag ?? '');
+    return `<span class="obsidian-tag" data-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</span>`;
+  },
+};
+
+const obsidianMarked = new Marked({
+  breaks: true,
+  gfm: true,
+});
+
+obsidianMarked.use({
+  extensions: [
+    blockMathExtension,
+    inlineMathExtension,
+    obsidianHighlightExtension,
+    obsidianWikiLinkExtension,
+    obsidianTagExtension,
+  ],
+  renderer: {
+    blockquote({ tokens }) {
+      const innerHtml = this.parser.parse(tokens);
+      const calloutMatch = innerHtml.match(
+        /^<p>\s*\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+([^\n<]+))?(?:<br\s*\/?>\s*|\s*<\/p>)([\s\S]*)$/i
+      );
+
+      if (!calloutMatch) {
+        return `<blockquote>${innerHtml}</blockquote>`;
+      }
+
+      const rawType = calloutMatch[1].toLowerCase();
+      const customTitle = calloutMatch[3]?.trim();
+      const rest = calloutMatch[4] ?? '';
+      const badge = CALLOUT_LABELS[rawType] ?? rawType.toUpperCase();
+      const title = customTitle || badge.charAt(0) + badge.slice(1).toLowerCase();
+      const tone = getCalloutTone(rawType);
+
+      const bodyHtml =
+        rest.startsWith('<p>') ||
+        rest.startsWith('<ul>') ||
+        rest.startsWith('<ol>') ||
+        rest.startsWith('<div') ||
+        rest === ''
+          ? rest
+          : `<p>${rest}`;
+
+      return `<div class="obsidian-callout" data-callout="${escapeHtml(rawType)}" data-tone="${tone}"><div class="obsidian-callout-title"><span class="obsidian-callout-badge">${escapeHtml(badge)}</span><span>${escapeHtml(title)}</span></div>${bodyHtml ? `<div class="obsidian-callout-body">${bodyHtml}</div>` : ''}</div>`;
+    },
+  },
+});
+
+function randomNonce(): string {
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function renderSafeMarkdown(markdown: string): string {
+  const { propertiesHtml, body } = extractFrontmatter(markdown || '');
+  const ctx: MathRenderContext = {
+    nonce: randomNonce(),
+    slots: [],
+  };
+
+  let bodyHtml = '';
+  activeMathCtx = ctx;
+  try {
+    bodyHtml = obsidianMarked.parse(body, { async: false }) as string;
+  } finally {
+    activeMathCtx = null;
+  }
+
+  const combined = `${propertiesHtml}${bodyHtml}`;
+  const sanitized = DOMPurify.sanitize(combined, {
+    USE_PROFILES: { html: true },
+    ADD_TAGS: ['mark', 'input'],
+    ADD_ATTR: ['data-callout', 'data-tone', 'data-wikilink', 'data-tag', 'type', 'checked', 'disabled'],
+  });
+
+  if (ctx.slots.length === 0) {
+    return sanitized;
+  }
+
+  const placeholderRegex = new RegExp(`KATEXSLOT_${ctx.nonce}_(\\d+)_END`, 'g');
+  return sanitized.replace(placeholderRegex, (_m, idxStr: string) => {
+    const slot = ctx.slots[Number(idxStr)];
+    if (!slot) return '';
+    return katex.renderToString(slot.expr, {
+      displayMode: slot.displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    });
+  });
+}
