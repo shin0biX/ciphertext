@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createApp } from './index.js';
+import { normalizeSlug } from './storage.js';
 
 const b64 = (bytes, fill) => Buffer.alloc(bytes, fill).toString('base64');
 const SALT = b64(16, 1);
@@ -47,6 +48,17 @@ describe('CipherPad API', () => {
     const html = await res.text();
     assert.match(html, /OK/);
     assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'self'/);
+  });
+
+  it('normalizes slugs with the same rules the client validates', () => {
+    assert.equal(normalizeSlug(' My.Pad_1-2 '), 'my.pad_1-2');
+    assert.equal(normalizeSlug('api'), null);
+    assert.equal(normalizeSlug('favicon.ico'), null);
+    assert.equal(normalizeSlug('-abc'), null);
+    assert.equal(normalizeSlug('bad slug'), null);
+    assert.equal(normalizeSlug('a'.repeat(64)), 'a'.repeat(64));
+    assert.equal(normalizeSlug('a'.repeat(65)), null);
+    assert.equal(normalizeSlug(123), null);
   });
 
   it('rejects invalid and reserved slugs', async () => {
@@ -209,5 +221,37 @@ describe('CipherPad API', () => {
 
     const afterDel = await fetch(`${baseUrl}/api/pads/${slug}/exists`);
     assert.deepEqual(await afterDel.json(), { slug, exists: false });
+  });
+
+  it('rejects oversized payloads with 413', async () => {
+    const huge = Buffer.alloc(3_000_000, 1).toString('base64');
+    const res = await fetch(`${baseUrl}/api/pads/too-big`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ salt: SALT, iv: IV_1, ciphertext: huge, verifier: VERIFIER_1 }),
+    });
+    assert.equal(res.status, 413);
+    const body = await res.json();
+    assert.equal(body.error, 'PAYLOAD_TOO_LARGE');
+  });
+
+  it('rate limits API requests when enabled', async () => {
+    const limitedApp = createApp({ dbPath: ':memory:', distDir: tmpDistDir, enableRateLimit: true });
+    const limitedServer = await new Promise((resolve) => {
+      const s = limitedApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const { port } = limitedServer.address();
+    try {
+      let lastStatus = 200;
+      for (let i = 0; i < 181; i++) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+        lastStatus = res.status;
+        if (lastStatus === 429) break;
+      }
+      assert.equal(lastStatus, 429);
+    } finally {
+      limitedApp.locals.store.close();
+      await new Promise((resolve) => limitedServer.close(resolve));
+    }
   });
 });

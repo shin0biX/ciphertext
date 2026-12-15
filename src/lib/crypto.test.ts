@@ -57,6 +57,12 @@ describe('Zero-knowledge Web Crypto layer', () => {
     expect(normalizeClientSlug(' My Notes! ')).toBe('my-notes');
     expect(isValidSlug('my-notes_1.0')).toBe(true);
     expect(isValidSlug('api')).toBe(false);
+    expect(isValidSlug('favicon.ico')).toBe(false);
     expect(isValidSlug('-invalid')).toBe(false);
+    expect(isValidSlug('9lives')).toBe(true);
+    expect(isValidSlug('bad slug')).toBe(false);
+    expect(isValidSlug('')).toBe(false);
+    expect(isValidSlug('a'.repeat(64))).toBe(true);
+    expect(isValidSlug('a'.repeat(65))).toBe(false);
   });
 });

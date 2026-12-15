@@ -127,4 +127,13 @@ describe('Obsidian Markdown renderer & formatter', () => {
     expect(preview).toContain('Layer · Name · Purpose');
     expect(preview).toContain('5 (Top) · Application · User interface Docs');
   });
+
+  it('handles preview edge cases: mid-note rules, unclosed math blocks, nested lists, and empty notes', () => {
+    expect(formatNotePreview('First\n---\nSecond')).toBe('First Second');
+    expect(formatNotePreview('$$\nx^2 + y^2\n$$')).toBe('x^2 + y^2');
+    expect(formatNotePreview('$$\nunclosed line')).toBe('unclosed line');
+    expect(formatNotePreview('- one\n  - two\n    1. three')).toBe('one two three');
+    expect(formatNotePreview('')).toBe('No additional text');
+    expect(formatNotePreview('\n   \n')).toBe('No additional text');
+  });
 });
