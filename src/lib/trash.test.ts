@@ -21,7 +21,7 @@ describe('Trash restore helper', () => {
   });
 
   it('removes the blank replacement tab when restoring the only note', () => {
-    const blank = tab('blank', 'Untitled');
+    const blank: NoteTab = { id: 'blank', title: 'Untitled', content: '', updatedAt: 1 };
     const restored = restoreTabFromTrash([blank], {
       tab: tab('old'),
       index: 0,
@@ -29,6 +29,17 @@ describe('Trash restore helper', () => {
       replacedTabId: 'blank',
     });
     expect(restored.map((t) => t.id)).toEqual(['old']);
+  });
+
+  it('keeps the replacement tab when the user typed into it', () => {
+    const edited: NoteTab = { ...tab('blank', 'Untitled'), content: 'my new note' };
+    const restored = restoreTabFromTrash([edited], {
+      tab: tab('old'),
+      index: 0,
+      deletedAt: 2,
+      replacedTabId: 'blank',
+    });
+    expect(restored.map((t) => t.id)).toEqual(['old', 'blank']);
   });
 
   it('does not add a duplicate note id', () => {

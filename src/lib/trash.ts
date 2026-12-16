@@ -8,9 +8,13 @@ export interface TrashEntry {
   replacedTabId?: string;
 }
 
+function isBlankNote(tab: NoteTab): boolean {
+  return tab.title === 'Untitled' && tab.content.trim() === '';
+}
+
 export function restoreTabFromTrash(tabs: NoteTab[], entry: TrashEntry): NoteTab[] {
   const base = entry.replacedTabId
-    ? tabs.filter((t) => t.id !== entry.replacedTabId)
+    ? tabs.filter((t) => !(t.id === entry.replacedTabId && isBlankNote(t)))
     : tabs;
   if (base.some((t) => t.id === entry.tab.id)) return base;
   const next = [...base];

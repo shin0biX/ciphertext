@@ -709,6 +709,7 @@ export function PadWorkspace({
           updatedAt: now,
         };
         setTabs([resetTab]);
+        setActiveTabId(resetTab.id);
         setDirty(true);
         if (meaningful) {
           setTrash((prev) => [

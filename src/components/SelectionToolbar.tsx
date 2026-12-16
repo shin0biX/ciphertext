@@ -33,7 +33,7 @@ export function SelectionToolbar({
       role="toolbar"
       aria-label="Formatting options"
       onMouseDown={(e) => e.preventDefault()}
-      className="flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
+      className="flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover print:hidden"
     >
       <button
         type="button"
