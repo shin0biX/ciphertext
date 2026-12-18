@@ -401,31 +401,78 @@ export function PadWorkspace({
   );
 
   // Debounce preview rendering so typing in split mode does not re-parse on every keypress.
-  const [previewContent, setPreviewContent] = useState(activeTab?.content ?? '');
+  const [previewContent, setPreviewContent] = useState({
+    tabId: activeTab?.id,
+    content: activeTab?.content ?? '',
+  });
+  const [printRequest, setPrintRequest] = useState<typeof previewContent | null>(null);
   useEffect(() => {
     if (mode === 'edit') return;
     const delay = (activeTab?.content.length ?? 0) > 20_000 ? 300 : 150;
-    const timer = window.setTimeout(() => setPreviewContent(activeTab?.content ?? ''), delay);
+    const timer = window.setTimeout(() => setPreviewContent({
+      tabId: activeTab?.id,
+      content: activeTab?.content ?? '',
+    }), delay);
     return () => window.clearTimeout(timer);
-  }, [activeTab?.content, mode]);
+  }, [activeTab?.id, activeTab?.content, mode]);
 
   // Load the markdown renderer (marked, DOMPurify, KaTeX) only when preview is needed.
-  const [renderer, setRenderer] = useState<((md: string) => string) | null>(null);
+  const [renderer, setRenderer] = useState<typeof import('../lib/markdown').prepareMarkdownPreview | null>(null);
   useEffect(() => {
     if (mode === 'edit' || renderer) return;
     let cancelled = false;
     void import('../lib/markdown').then((mod) => {
-      if (!cancelled) setRenderer(() => mod.renderSafeMarkdown);
+      if (!cancelled) setRenderer(() => mod.prepareMarkdownPreview);
     });
     return () => {
       cancelled = true;
     };
   }, [mode, renderer]);
 
-  const renderedMarkdown = useMemo(() => {
-    if (mode === 'edit' || !renderer) return '';
-    return renderer(previewContent);
-  }, [mode, previewContent, renderer]);
+  const previewSource = previewContent.tabId === activeTab?.id
+    ? previewContent.content
+    : activeTab?.content ?? '';
+  const previewVisible = mode !== 'edit';
+  const preview = useMemo(
+    () => previewVisible && renderer ? renderer(previewSource) : null,
+    [previewVisible, renderer, previewSource]
+  );
+  const [diagramPreview, setDiagramPreview] = useState<{ preview: typeof preview; html: string } | null>(null);
+  useEffect(() => {
+    if (!preview?.renderDiagrams) return;
+    let cancelled = false;
+    void preview.renderDiagrams().then((html) => {
+      if (!cancelled) setDiagramPreview({ preview, html });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [preview]);
+
+  const diagramsReady = !preview?.renderDiagrams || diagramPreview?.preview === preview;
+  const renderedMarkdown = diagramPreview?.preview === preview ? diagramPreview.html : preview?.html ?? '';
+
+  useEffect(() => {
+    if (!printRequest) return;
+    if (mode !== 'preview' || printRequest.tabId !== activeTab?.id || printRequest.content !== activeTab?.content) {
+      setPrintRequest(null);
+      return;
+    }
+    if (!preview || !diagramsReady || printRequest.content !== previewSource) return;
+
+    let cancelled = false;
+    const diagrams = previewContainerRef.current?.querySelectorAll<HTMLImageElement>(
+      '.mermaid-diagram > img[src^="data:image/svg+xml,"]'
+    ) ?? [];
+    void Promise.allSettled(Array.from(diagrams, (image) => image.decode())).then(() => {
+      if (cancelled) return;
+      setPrintRequest(null);
+      window.print();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab?.id, activeTab?.content, diagramsReady, mode, preview, previewSource, printRequest]);
 
   // Highlight find-in-note matches in the preview after each render.
   useEffect(() => {
@@ -1176,16 +1223,16 @@ export function PadWorkspace({
     if (!renderer) {
       try {
         const mod = await import('../lib/markdown');
-        setRenderer(() => mod.renderSafeMarkdown);
+        setRenderer(() => mod.prepareMarkdownPreview);
       } catch {
         return;
       }
     }
-    setPreviewContent(activeTab?.content ?? '');
+    const request = { tabId: activeTab?.id, content: activeTab?.content ?? '' };
+    setPreviewContent(request);
     setMode('preview');
-    // Wait for the preview to render before opening the print dialog.
-    scheduleTimeout(() => window.print(), 350);
-  }, [activeTab?.content, renderer, scheduleTimeout]);
+    setPrintRequest(request);
+  }, [activeTab?.id, activeTab?.content, renderer]);
 
   const handleCopyUrl = async () => {
     try {

@@ -100,18 +100,19 @@ function extractFrontmatter(markdown: string): {
   };
 }
 
-interface MathRenderContext {
+interface MarkdownRenderContext {
   nonce: string;
-  slots: Array<{ expr: string; displayMode: boolean }>;
+  math: Array<{ expr: string; displayMode: boolean }>;
+  diagrams?: string[];
 }
 
-let activeMathCtx: MathRenderContext | null = null;
+let activeRender: MarkdownRenderContext | null = null;
 
 function pushMathSlot(expr: string, displayMode: boolean): string {
-  if (!activeMathCtx) return escapeHtml(expr);
-  const idx = activeMathCtx.slots.length;
-  activeMathCtx.slots.push({ expr, displayMode });
-  return `KATEXSLOT_${activeMathCtx.nonce}_${idx}_END`;
+  if (!activeRender) return escapeHtml(expr);
+  const idx = activeRender.math.length;
+  activeRender.math.push({ expr, displayMode });
+  return `KATEXSLOT_${activeRender.nonce}_${idx}_END`;
 }
 
 const blockMathExtension: TokenizerAndRendererExtension = {
@@ -252,6 +253,11 @@ obsidianMarked.use({
     obsidianTagExtension,
   ],
   renderer: {
+    code({ lang, text }) {
+      if (!activeRender?.diagrams || !/^mermaid(?:\s|$)/i.test(lang?.trim() ?? '')) return false;
+      const idx = activeRender.diagrams.push(text) - 1;
+      return `<div>MERMAIDSLOT_${activeRender.nonce}_${idx}_END</div>\n`;
+    },
     link({ href, title, tokens }) {
       const text = this.parser.parseInline(tokens);
       const isExternal = /^(https?:\/\/|\/\/)/i.test(href);
@@ -311,19 +317,15 @@ function randomNonce(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function renderSafeMarkdown(markdown: string): string {
+function parseSafeMarkdown(markdown: string, ctx: MarkdownRenderContext): string {
   const { propertiesHtml, body } = extractFrontmatter(markdown || '');
-  const ctx: MathRenderContext = {
-    nonce: randomNonce(),
-    slots: [],
-  };
 
   let bodyHtml = '';
-  activeMathCtx = ctx;
+  activeRender = ctx;
   try {
     bodyHtml = obsidianMarked.parse(body, { async: false }) as string;
   } finally {
-    activeMathCtx = null;
+    activeRender = null;
   }
 
   const combined = `${propertiesHtml}${bodyHtml}`;
@@ -343,13 +345,13 @@ export function renderSafeMarkdown(markdown: string): string {
     ],
   });
 
-  if (ctx.slots.length === 0) {
+  if (ctx.math.length === 0) {
     return sanitized;
   }
 
   const placeholderRegex = new RegExp(`KATEXSLOT_${ctx.nonce}_(\\d+)_END`, 'g');
   return sanitized.replace(placeholderRegex, (_m, idxStr: string) => {
-    const slot = ctx.slots[Number(idxStr)];
+    const slot = ctx.math[Number(idxStr)];
     if (!slot) return '';
     return katex.renderToString(slot.expr, {
       displayMode: slot.displayMode,
@@ -358,4 +360,54 @@ export function renderSafeMarkdown(markdown: string): string {
       trust: false,
     });
   });
+}
+
+export function renderSafeMarkdown(markdown: string): string {
+  return parseSafeMarkdown(markdown, { nonce: randomNonce(), math: [] });
+}
+
+interface MarkdownPreview {
+  html: string;
+  renderDiagrams?: () => Promise<string>;
+}
+
+export function prepareMarkdownPreview(markdown: string): MarkdownPreview {
+  const nonce = randomNonce();
+  const diagrams: string[] = [];
+  const template = parseSafeMarkdown(markdown, { nonce, math: [], diagrams });
+  if (diagrams.length === 0) return { html: template };
+
+  const placeholder = new RegExp(`MERMAIDSLOT_${nonce}_(\\d+)_END`, 'g');
+  const fill = (blocks: string[]) =>
+    template.replace(placeholder, (_match, idx: string) => blocks[Number(idx)] ?? '');
+  const sources = diagrams.map((source) =>
+    `<pre><code class="language-mermaid">${escapeHtml(source)}\n</code></pre>`
+  );
+  const failedDiagram = (index: number, message: string) =>
+    `<div class="mermaid-error"><p>${message}</p>${sources[index]}</div>`;
+
+  return {
+    html: fill(sources),
+    async renderDiagrams() {
+      let mermaid: typeof import('mermaid').default;
+      try {
+        ({ default: mermaid } = await import('mermaid'));
+      } catch {
+        return fill(sources.map((_, index) => failedDiagram(index, 'Mermaid renderer could not load.')));
+      }
+
+      const blocks = await Promise.all(diagrams.map(async (source, index) => {
+        try {
+          const { svg, width, height } = await mermaid.render(`cipherpad-${nonce}-${index}`, source, {
+            config: { theme: 'neutral', securityLevel: 'strict' },
+          });
+          // Render as an image to keep diagram markup and styles outside the note DOM.
+          return `<figure class="mermaid-diagram"><img alt="Mermaid diagram" width="${width}" height="${height}" src="data:image/svg+xml,${encodeURIComponent(svg)}"></figure>`;
+        } catch {
+          return failedDiagram(index, 'Could not render this Mermaid diagram.');
+        }
+      }));
+      return fill(blocks);
+    },
+  };
 }

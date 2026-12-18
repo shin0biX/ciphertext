@@ -360,6 +360,28 @@ body {
   padding: 0.2rem 0;
 }
 
+.prose-cipher .mermaid-diagram {
+  margin: 1.2em 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  break-inside: avoid;
+}
+
+.prose-cipher .mermaid-diagram > img {
+  display: block;
+  max-width: max(100%, 32rem);
+  height: auto;
+  margin-inline: auto;
+}
+
+.prose-cipher .mermaid-error > p {
+  color: var(--fg-muted);
+  font-size: 0.85em;
+}
+
 mark.find-highlight {
   background: rgba(250, 204, 21, 0.35);
   color: inherit;
@@ -396,6 +418,10 @@ mark.find-highlight-active {
 
   .prose-cipher a {
     text-decoration: underline;
+  }
+
+  .prose-cipher .mermaid-diagram > img {
+    max-width: 100%;
   }
 
   .prose-cipher pre,

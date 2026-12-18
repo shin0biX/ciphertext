@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   formatNotePreview,
   formatObsidianNote,
@@ -6,7 +6,7 @@ import {
   toggleLinePrefix,
   wrapSelection,
 } from './formatter';
-import { renderSafeMarkdown } from './markdown';
+import { prepareMarkdownPreview, renderSafeMarkdown } from './markdown';
 
 describe('Obsidian Markdown renderer & formatter', () => {
   it('renders YAML frontmatter properties, callouts, highlights, wikilinks, tags, and tasks', () => {
@@ -50,7 +50,62 @@ describe('Obsidian Markdown renderer & formatter', () => {
     expect(html).not.toContain('<script');
     expect(html).not.toContain('obsidian-mark');
   });
+});
 
+describe('Mermaid Markdown preview', () => {
+  beforeEach(() => {
+    // jsdom has no canvas, so Mermaid measures labels with its built-in font tables.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('renders Mermaid flowcharts with labeled edges, cycles, and database nodes', async () => {
+    const preview = prepareMarkdownPreview([
+      '```mermaid',
+      'flowchart TD',
+      '    A[Browser] -->|Resolve domain| D[DNS resolver]',
+      '    D -->|IP address| A',
+      '    A -->|HTTPS request| B[Public endpoint]',
+      '    B --> C[Security group]',
+      '    C --> E[Nginx on EC2]',
+      '    E -->|Frontend request| F[Frontend server]',
+      '    E -->|API request| G[Backend server]',
+      '    G --> H[(Database)]',
+      '```',
+    ].join('\n'));
+
+    expect(preview.html).toContain('language-mermaid');
+    const container = document.createElement('div');
+    container.innerHTML = await preview.renderDiagrams!();
+    const image = container.querySelector('.mermaid-diagram > img');
+    const svg = decodeURIComponent(image?.getAttribute('src')?.split(',')[1] ?? '');
+    expect(svg).toContain('aria-roledescription="flowchart"');
+    expect(svg).toContain('Resolve domain');
+    expect(svg).toContain('IP address');
+    expect(svg).toContain('Database');
+  });
+
+  it('keeps an invalid diagram as escaped source without affecting other blocks', async () => {
+    const ordinaryCode = '```text\nflowchart LR\n  A --> B\n```';
+    expect(prepareMarkdownPreview(ordinaryCode).renderDiagrams).toBeUndefined();
+
+    const preview = prepareMarkdownPreview([
+      '# Diagrams',
+      ordinaryCode,
+      '```mermaid\nflowchart TD\n  A -->\n<script>alert(1)</script>\n```',
+      '```Mermaid\nflowchart LR\n  A --> B\n```',
+    ].join('\n\n'));
+    const html = await preview.renderDiagrams!();
+    expect(html).toContain('<h1>Diagrams</h1>');
+    expect(html).toContain('language-text');
+    expect(html).toContain('Could not render this Mermaid diagram.');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('class="mermaid-diagram"');
+  });
+});
+
+describe('Obsidian note formatting and rendering', () => {
   it('normalizes pasted Obsidian notes and preserves fenced code blocks', () => {
     const messy = [
       '##Heading Without Space',
