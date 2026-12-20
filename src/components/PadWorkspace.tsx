@@ -1237,13 +1237,24 @@ export function PadWorkspace({
 
   const handleUnlockOpenCode = useCallback(async (password: string) => {
     await authorizeOpenCodeAccess(password);
-    setAiSettings((prev) => ({ ...prev, accessPassword: password }));
+    setAiSettings((prev) => ({
+      ...prev,
+      provider: 'auto',
+      apiKey: '',
+      baseUrl: '',
+      accessPassword: password,
+    }));
     setAiError(null);
     setAiModelsError(null);
   }, []);
 
   const handleLockOpenCode = useCallback(() => {
-    setAiSettings((prev) => ({ ...prev, accessPassword: '' }));
+    setAiSettings((prev) => ({
+      ...prev,
+      accessPassword: '',
+      ...(prev.apiKey.trim() ? {} : { provider: 'auto', model: '', baseUrl: '' }),
+    }));
+    setAiModels([]);
   }, []);
 
   // Global & configurable keyboard shortcuts

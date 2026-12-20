@@ -47,8 +47,11 @@ export function AiConfigForm({
   idPrefix = 'ai',
 }: AiConfigFormProps) {
   const serverAvailable = Boolean(serverStatus?.serverConfigured);
+  const passwordGated = Boolean(serverStatus?.opencodePasswordRequired);
+  const serverUnlocked = Boolean(settings.accessPassword.trim());
+  const canUseServer = serverAvailable && (!passwordGated || serverUnlocked);
   const usingServerMode =
-    serverAvailable &&
+    canUseServer &&
     !settings.apiKey.trim() &&
     (settings.provider === 'auto' || settings.provider === serverStatus?.defaultProvider);
 
@@ -62,16 +65,20 @@ export function AiConfigForm({
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [forceCustomModel, setForceCustomModel] = useState(false);
 
-  const effectiveMode = serverAvailable ? modeTab : 'custom';
+  const effectiveMode = canUseServer ? modeTab : 'custom';
 
   const effectiveProvider =
     settings.provider !== 'auto'
       ? settings.provider
       : settings.apiKey.trim()
         ? aiProviderForKey(settings.apiKey.trim(), settings.baseUrl.trim())
-        : serverStatus?.defaultProvider;
+        : effectiveMode === 'server'
+          ? serverStatus?.defaultProvider
+          : null;
   const defaultPlaceholder =
-    (effectiveProvider === serverStatus?.defaultProvider && serverStatus?.defaultModel) ||
+    (effectiveMode === 'server' &&
+      effectiveProvider === serverStatus?.defaultProvider &&
+      serverStatus?.defaultModel) ||
     defaultModelForProvider(effectiveProvider);
   const efforts = aiReasoningEfforts({
     provider: effectiveProvider,
@@ -83,13 +90,6 @@ export function AiConfigForm({
     fetchedModels.length > 0 && fetchedModels.some((m) => m.id === settings.model);
   const showSelect =
     fetchedModels.length > 0 && !forceCustomModel && (settings.model === '' || hasModelInList);
-
-  const serverPasswordRequired = Boolean(
-    effectiveMode === 'server' &&
-      serverStatus?.opencodePasswordRequired &&
-      effectiveProvider === 'opencode'
-  );
-  const serverUnlocked = Boolean(settings.accessPassword.trim());
 
   const switchToServer = () => {
     setModeTab('server');
@@ -119,6 +119,8 @@ export function AiConfigForm({
       } else {
         onChange((prev) => ({ ...prev, accessPassword: trimmed }));
       }
+      setModeTab('server');
+      setForceCustomModel(false);
       setUnlockDraft('');
     } catch (err) {
       setUnlockError(err instanceof Error ? err.message : 'Incorrect access password.');
@@ -129,7 +131,7 @@ export function AiConfigForm({
 
   return (
     <div className="space-y-3 text-[12.5px]">
-      {serverAvailable && (
+      {canUseServer && (
         <div
           role="group"
           aria-label="AI connection mode"
@@ -162,78 +164,80 @@ export function AiConfigForm({
         </div>
       )}
 
-      {effectiveMode === 'server' && serverPasswordRequired && (
+      {effectiveMode === 'server' && passwordGated && serverUnlocked && (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5">
-          {serverUnlocked ? (
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[12px]">
-                <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden="true" />
-                <span className="font-medium text-[var(--fg)]">OpenCode Go unlocked</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (onLockOpenCode) onLockOpenCode();
-                  else onChange((prev) => ({ ...prev, accessPassword: '' }));
-                }}
-                className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
-              >
-                <Lock className="h-3 w-3" aria-hidden="true" />
-                <span>Lock</span>
-              </button>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[12px]">
+              <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden="true" />
+              <span className="font-medium text-[var(--fg)]">OpenCode Go unlocked</span>
             </div>
-          ) : (
-            <form onSubmit={(e) => void handleUnlockSubmit(e)} className="space-y-2">
-              <label
-                htmlFor={`${idPrefix}-access-password`}
-                className="block text-[11.5px] font-medium text-[var(--fg)]"
-              >
-                Access password required
-              </label>
-              <div className="flex gap-1.5">
-                <div className="relative flex-1">
-                  <input
-                    id={`${idPrefix}-access-password`}
-                    type={showAccessPassword ? 'text' : 'password'}
-                    value={unlockDraft}
-                    onChange={(e) => {
-                      setUnlockDraft(e.target.value);
-                      setUnlockError(null);
-                    }}
-                    placeholder="Enter access password"
-                    autoComplete="off"
-                    className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 pr-8 text-[12px] text-[var(--fg)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAccessPassword((v) => !v)}
-                    aria-label={showAccessPassword ? 'Hide access password' : 'Show access password'}
-                    className="cursor-pointer absolute inset-y-0 right-1 my-auto flex h-6 w-6 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
-                  >
-                    {showAccessPassword ? (
-                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+            <button
+              type="button"
+              onClick={() => {
+                setModeTab('custom');
+                if (onLockOpenCode) onLockOpenCode();
+                else onChange((prev) => ({ ...prev, accessPassword: '' }));
+              }}
+              className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+            >
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              <span>Lock</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {serverAvailable && passwordGated && !serverUnlocked && (
+        <details className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
+          <summary className="cursor-pointer flex items-center gap-1.5 text-[12px] font-medium text-[var(--fg)]">
+            <Lock className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+            <span>Have a server access password?</span>
+          </summary>
+          <form onSubmit={(e) => void handleUnlockSubmit(e)} className="mt-2.5 space-y-2">
+            <div className="flex gap-1.5">
+              <div className="relative flex-1">
+                <input
+                  id={`${idPrefix}-access-password`}
+                  type={showAccessPassword ? 'text' : 'password'}
+                  value={unlockDraft}
+                  onChange={(e) => {
+                    setUnlockDraft(e.target.value);
+                    setUnlockError(null);
+                  }}
+                  placeholder="Enter access password"
+                  aria-label="Access password"
+                  autoComplete="off"
+                  className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 pr-8 text-[12px] text-[var(--fg)]"
+                />
                 <button
-                  type="submit"
-                  disabled={!unlockDraft.trim() || unlocking}
-                  className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                  type="button"
+                  onClick={() => setShowAccessPassword((v) => !v)}
+                  aria-label={showAccessPassword ? 'Hide access password' : 'Show access password'}
+                  className="cursor-pointer absolute inset-y-0 right-1 my-auto flex h-6 w-6 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
                 >
-                  {unlocking && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                  <span>Unlock</span>
+                  {showAccessPassword ? (
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
                 </button>
               </div>
-              {unlockError && (
-                <p role="alert" className="text-[11.5px] text-[var(--danger)]">
-                  {unlockError}
-                </p>
-              )}
-            </form>
-          )}
-        </div>
+              <button
+                type="submit"
+                disabled={!unlockDraft.trim() || unlocking}
+                className="cursor-pointer inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {unlocking && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                <span>Unlock</span>
+              </button>
+            </div>
+            {unlockError && (
+              <p role="alert" className="text-[11.5px] text-[var(--danger)]">
+                {unlockError}
+              </p>
+            )}
+          </form>
+        </details>
       )}
 
       {effectiveMode === 'custom' && (

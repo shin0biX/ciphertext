@@ -346,7 +346,7 @@ export function AiChatPanel({
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
-          {messages.length > 0 && (
+          {!opencodeLocked && messages.length > 0 && (
             <button
               type="button"
               onClick={onClearChat}
@@ -369,76 +369,20 @@ export function AiChatPanel({
         </div>
       </div>
 
-      {/* Context Scope Bar */}
-      <div className="border-b border-[var(--border)] bg-[var(--toolbar)]/60 px-3 py-2">
-        <div
-          role="group"
-          aria-label="AI note context scope"
-          className="grid grid-cols-3 rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px]"
-        >
-          {(
-            [
-              ['active', 'This note'],
-              ['all', `All (${tabs.length})`],
-              ['none', 'Chat only'],
-            ] as [AiContextScope, string][]
-          ).map(([scope, label]) => (
-            <button
-              key={scope}
-              type="button"
-              onClick={() => onChangeScope(scope)}
-              aria-pressed={contextScope === scope}
-              className={`cursor-pointer rounded py-1 font-medium transition-colors ${
-                contextScope === scope
-                  ? 'bg-[var(--surface)] text-[var(--fg)] shadow-xs'
-                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="mt-1.5 text-[11px] text-[var(--fg-muted)]">
-          {contextScope === 'none'
-            ? 'Sends chat history and your message to the AI provider.'
-            : contextScope === 'all'
-              ? 'Shares workspace notes with the AI provider when you send a message.'
-              : `Shares "${activeTab.title || 'Untitled'}" with the AI provider when you send a message.`}
-        </p>
-
-      </div>
-
-      {/* Messages */}
-      <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
-        {!hasKey && (
-          <div className="rounded-lg border border-[var(--warn)]/30 bg-[var(--warn-soft)] p-3 text-[12px] text-[var(--warn)]">
-            <p className="font-medium">AI key needed</p>
-            <p className="mt-1 leading-relaxed">
-              Add your provider key in Workspace Settings to start chatting.
-            </p>
-            <button
-              type="button"
-              onClick={onOpenAiSettings}
-              className="cursor-pointer mt-2 rounded-md bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--fg)] shadow-xs hover:bg-[var(--surface-hover)]"
-            >
-              Open AI Settings
-            </button>
-          </div>
-        )}
-
-        {hasKey && opencodeLocked && (
+      {hasKey && opencodeLocked ? (
+        <div className="flex flex-1 flex-col justify-center px-4 py-6">
           <form
             onSubmit={(e) => void handleUnlockSubmit(e)}
-            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-[12px]"
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-[12.5px]"
           >
-            <div className="flex items-center gap-1.5 font-medium text-[var(--fg)]">
-              <Lock className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>OpenCode Go password required</span>
+            <div className="flex items-center gap-2 font-medium text-[var(--fg)]">
+              <Lock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+              <span>AI Assistant locked</span>
             </div>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--fg-muted)]">
-              Enter the access password from the CipherPad owner to use the default OpenCode Go AI.
+            <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--fg-muted)]">
+              Enter the access password to use the server AI, or use your own API key.
             </p>
-            <div className="relative mt-2.5">
+            <div className="relative mt-3">
               <input
                 type={showUnlockPassword ? 'text' : 'password'}
                 value={unlockDraft}
@@ -446,10 +390,10 @@ export function AiChatPanel({
                   setUnlockDraft(e.target.value);
                   setUnlockError(null);
                 }}
-                placeholder="OpenCode Go access password"
-                aria-label="OpenCode Go access password"
+                placeholder="Access password"
+                aria-label="Access password"
                 autoComplete="off"
-                className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 pr-8 text-[12px] text-[var(--fg)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 pr-8 text-[12.5px] text-[var(--fg)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
               <button
                 type="button"
@@ -465,29 +409,91 @@ export function AiChatPanel({
               </button>
             </div>
             {unlockError && (
-              <p role="alert" className="mt-1.5 text-[11.5px] text-[var(--danger)]">
+              <p role="alert" className="mt-2 text-[11.5px] text-[var(--danger)]">
                 {unlockError}
               </p>
             )}
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <button
-                type="submit"
-                disabled={!unlockDraft.trim() || unlocking}
-                className="cursor-pointer inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1 text-[11.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {unlocking && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                <span>Unlock AI</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAiSettings}
-                className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
-              >
-                Use your own API key
-              </button>
+            <button
+              type="submit"
+              disabled={!unlockDraft.trim() || unlocking}
+              className="cursor-pointer mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {unlocking && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              <span>Unlock</span>
+            </button>
+
+            <div className="my-3 flex items-center gap-2 text-[11px] text-[var(--fg-muted)]">
+              <span className="h-px flex-1 bg-[var(--border)]" />
+              <span>or</span>
+              <span className="h-px flex-1 bg-[var(--border)]" />
             </div>
+
+            <button
+              type="button"
+              onClick={onOpenAiSettings}
+              className="cursor-pointer w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+            >
+              Use your own API key
+            </button>
           </form>
-        )}
+        </div>
+      ) : (
+        <>
+          {/* Context Scope Bar */}
+          <div className="border-b border-[var(--border)] bg-[var(--toolbar)]/60 px-3 py-2">
+            <div
+              role="group"
+              aria-label="AI note context scope"
+              className="grid grid-cols-3 rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11.5px]"
+            >
+              {(
+                [
+                  ['active', 'This note'],
+                  ['all', `All (${tabs.length})`],
+                  ['none', 'Chat only'],
+                ] as [AiContextScope, string][]
+              ).map(([scope, label]) => (
+                <button
+                  key={scope}
+                  type="button"
+                  onClick={() => onChangeScope(scope)}
+                  aria-pressed={contextScope === scope}
+                  className={`cursor-pointer rounded py-1 font-medium transition-colors ${
+                    contextScope === scope
+                      ? 'bg-[var(--surface)] text-[var(--fg)] shadow-xs'
+                      : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] text-[var(--fg-muted)]">
+              {contextScope === 'none'
+                ? 'Sends chat history and your message to the AI provider.'
+                : contextScope === 'all'
+                  ? 'Shares workspace notes with the AI provider when you send a message.'
+                  : `Shares "${activeTab.title || 'Untitled'}" with the AI provider when you send a message.`}
+            </p>
+          </div>
+
+          {/* Messages */}
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+            {!hasKey && (
+              <div className="rounded-lg border border-[var(--warn)]/30 bg-[var(--warn-soft)] p-3 text-[12px] text-[var(--warn)]">
+                <p className="font-medium">AI key needed</p>
+                <p className="mt-1 leading-relaxed">
+                  Add your provider key in Workspace Settings to start chatting.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="cursor-pointer mt-2 rounded-md bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--fg)] shadow-xs hover:bg-[var(--surface-hover)]"
+                >
+                  Open AI Settings
+                </button>
+              </div>
+            )}
 
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center">
@@ -506,7 +512,7 @@ export function AiChatPanel({
                   key={item.label}
                   type="button"
                   onClick={() => onSend(item.prompt)}
-                  disabled={sending || opencodeLocked}
+                  disabled={sending}
                   className="cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] text-[var(--fg)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
                 >
                   {item.label}
@@ -610,15 +616,10 @@ export function AiChatPanel({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
             rows={2}
-            placeholder={
-              opencodeLocked
-                ? 'Unlock OpenCode Go above to chat...'
-                : 'Ask anything or tell AI to edit your note...'
-            }
+            placeholder="Ask anything or tell AI to edit your note..."
             aria-label="Message AI assistant"
-            disabled={opencodeLocked}
             style={{ height: `${composerHeight}px` }}
-            className="min-h-[42px] max-h-[260px] w-full resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className="min-h-[42px] max-h-[260px] w-full resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 focus:outline-none"
           />
           {sending ? (
             <button
@@ -634,7 +635,7 @@ export function AiChatPanel({
             <button
               type="button"
               onClick={submitPrompt}
-              disabled={!draft.trim() || opencodeLocked}
+              disabled={!draft.trim()}
               title="Send (Enter)"
               aria-label="Send message"
               className="cursor-pointer inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--surface-hover)] disabled:text-[var(--fg-muted)]"
@@ -644,6 +645,8 @@ export function AiChatPanel({
           )}
         </div>
       </div>
+        </>
+      )}
     </aside>
   );
 }
