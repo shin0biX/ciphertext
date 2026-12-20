@@ -1,4 +1,5 @@
 import { diffWordsWithSpace } from 'diff';
+import { AI_REASONING_EFFORTS, type ReasoningEffort } from './ai-reasoning.mjs';
 import { ApiError } from './api';
 import type {
   AiChatMessage,
@@ -15,6 +16,7 @@ export interface AiSettings {
   baseUrl: string;
   autoApply: boolean;
   contextScope: AiContextScope;
+  reasoningEffort: 'auto' | ReasoningEffort;
 }
 
 export interface AiServerStatus {
@@ -52,6 +54,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   baseUrl: '',
   autoApply: false,
   contextScope: 'active',
+  reasoningEffort: 'auto',
 };
 
 export function defaultModelForProvider(provider: AiProvider | null | undefined): string {
@@ -94,6 +97,7 @@ export function loadAiSettings(): AiSettings {
       baseUrl: typeof p.baseUrl === 'string' ? p.baseUrl : '',
       autoApply: typeof p.autoApply === 'boolean' ? p.autoApply : false,
       contextScope,
+      reasoningEffort: AI_REASONING_EFFORTS.find((effort) => effort === p.reasoningEffort) ?? 'auto',
     };
   } catch {
     return DEFAULT_AI_SETTINGS;
@@ -175,6 +179,7 @@ export async function sendAiChat(params: {
         : tabs;
 
   const providerConfig = buildProviderConfigPayload(settings);
+  if (settings.reasoningEffort !== 'auto') providerConfig.reasoningEffort = settings.reasoningEffort;
 
   return requestAiApi<AiChatResponse>('/api/ai/chat', {
     method: 'POST',

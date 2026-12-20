@@ -1097,6 +1097,10 @@ export function PadWorkspace({
       if (next.provider !== prev.provider || next.baseUrl !== prev.baseUrl) {
         setAiModels([]);
       }
+      if (next.provider !== prev.provider || next.model !== prev.model || next.baseUrl !== prev.baseUrl
+          || (next.provider === 'auto' && next.apiKey !== prev.apiKey)) {
+        return { ...next, reasoningEffort: 'auto' };
+      }
       return next;
     });
   }, []);

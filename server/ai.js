@@ -7,6 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { aiEndpointHost, aiProviderForKey, aiReasoningEfforts } from '../src/lib/ai-reasoning.mjs';
 
 const DEFAULT_OPENCODE_MODEL = 'subq-savant-1.4-free';
 const OPENCODE_GO_BASE_URL = 'https://opencode.ai/zen/go/v1';
@@ -21,6 +22,7 @@ const MAX_MESSAGE_CHARS = 32_000;
 const MAX_TABS_IN_CONTEXT = 40;
 const MAX_CONTEXT_CHARS = 180_000;
 const REQUEST_TIMEOUT_MS = 60_000;
+const REASONING_TIMEOUT_MS = 100_000;
 const MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 export class AiConfigError extends Error {
@@ -358,10 +360,7 @@ export function resolveProviderConfig(
   let provider = requestedProvider;
   if (!provider && userKey) {
     const customBase = typeof cfg.baseUrl === 'string' ? cfg.baseUrl.trim() : '';
-    if (userKey.startsWith('AIza')) provider = 'gemini';
-    else if (userKey.startsWith('sk-ant-')) provider = 'anthropic';
-    else if (customBase.includes('opencode.ai')) provider = 'opencode';
-    else provider = 'openai';
+    provider = aiProviderForKey(userKey, customBase);
   }
   if (!provider) {
     provider = status.defaultProvider;
@@ -610,7 +609,7 @@ function buildOpenAiHeaders(provider, apiKey, baseUrl, sessionId) {
   return headers;
 }
 
-async function callGemini({ apiKey, model, systemPrompt, messages, fetchImpl }) {
+async function callGemini({ apiKey, model, systemPrompt, messages, effort, fetchImpl }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const payload = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -628,6 +627,12 @@ async function callGemini({ apiKey, model, systemPrompt, messages, fetchImpl }) 
       },
     ],
   };
+  if (effort) {
+    const thinkingConfig = /^(?:models\/)?gemini-2\.5/.test(model)
+      ? { thinkingBudget: { low: 1024, medium: 4096, high: 8192 }[effort] }
+      : { thinkingLevel: effort.toUpperCase() };
+    payload.generationConfig = { thinkingConfig };
+  }
 
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -636,7 +641,7 @@ async function callGemini({ apiKey, model, systemPrompt, messages, fetchImpl }) 
       'x-goog-api-key': apiKey,
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(effort ? REASONING_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
   });
 
   const data = await parseProviderJson(res, 'Gemini request failed');
@@ -648,7 +653,7 @@ async function callGemini({ apiKey, model, systemPrompt, messages, fetchImpl }) 
   const textChunks = [];
   const actions = [];
   for (const part of parts) {
-    if (typeof part.text === 'string' && part.text.trim()) {
+    if (part.thought !== true && typeof part.text === 'string' && part.text.trim()) {
       textChunks.push(part.text);
     }
     if (part.functionCall && typeof part.functionCall.name === 'string') {
@@ -666,7 +671,7 @@ async function callGemini({ apiKey, model, systemPrompt, messages, fetchImpl }) 
   return { reply, actions, provider: 'gemini', model };
 }
 
-async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, fetchImpl }) {
+async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, effort, fetchImpl }) {
   const url = `${baseUrl}/messages`;
   const payload = {
     model,
@@ -679,6 +684,11 @@ async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, f
       input_schema: tool.parameters,
     })),
   };
+  if (effort) {
+    payload.max_tokens = effort === 'max' || effort === 'xhigh' ? 16_384 : 8192;
+    payload.output_config = { effort };
+    if (!model.startsWith('claude-opus-4-5')) payload.thinking = { type: 'adaptive' };
+  }
 
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -688,7 +698,7 @@ async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, f
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(effort ? REASONING_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
   });
 
   const data = await parseProviderJson(res, 'Anthropic request failed');
@@ -725,6 +735,7 @@ async function callOpenAiCompatible({
   systemPrompt,
   messages,
   sessionId,
+  effort,
   fetchImpl,
 }) {
   const url = `${baseUrl}/chat/completions`;
@@ -744,12 +755,21 @@ async function callOpenAiCompatible({
     })),
     tool_choice: 'auto',
   };
+  if (effort) {
+    const host = aiEndpointHost(baseUrl);
+    if (host === 'openrouter.ai') {
+      payload.reasoning = { effort };
+    } else {
+      payload.reasoning_effort = effort;
+      if (host === 'api.deepseek.com') payload.thinking = { type: 'enabled' };
+    }
+  }
 
   const res = await fetchImpl(url, {
     method: 'POST',
     headers: buildOpenAiHeaders(provider, apiKey, baseUrl, sessionId),
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(effort ? REASONING_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
   });
 
   const data = await parseProviderJson(res, 'AI provider request failed');
@@ -891,6 +911,15 @@ export async function runAiChat(
   }
 
   const config = resolveProviderConfig(validated.providerConfig, env, { systemKeyLoader });
+  const requestedEffort = validated.providerConfig?.reasoningEffort;
+  const effort = requestedEffort === 'auto' || requestedEffort === undefined ? null : requestedEffort;
+  if (effort !== null && !aiReasoningEfforts(config).includes(effort)) {
+    throw new AiConfigError(
+      400,
+      'UNSUPPORTED_REASONING_EFFORT',
+      'This model does not support the selected reasoning effort. Choose an available level or Model default in AI Assistant settings.',
+    );
+  }
   const request = providerFetch(config, fetchImpl);
   const systemPrompt = buildSystemPrompt(validated.context);
 
@@ -900,6 +929,7 @@ export async function runAiChat(
       model: config.model,
       systemPrompt,
       messages: validated.messages,
+      effort,
       fetchImpl: request,
     });
   }
@@ -911,6 +941,7 @@ export async function runAiChat(
       baseUrl: config.baseUrl,
       systemPrompt,
       messages: validated.messages,
+      effort,
       fetchImpl: request,
     });
   }
@@ -923,6 +954,7 @@ export async function runAiChat(
     systemPrompt,
     messages: validated.messages,
     sessionId: validated.sessionId,
+    effort,
     fetchImpl: request,
   });
 }

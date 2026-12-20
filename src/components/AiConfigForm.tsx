@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
+import { aiProviderForKey, aiReasoningEfforts } from '../lib/ai-reasoning.mjs';
 import {
   defaultModelForProvider,
   formatProviderLabel,
@@ -44,9 +45,18 @@ export function AiConfigForm({
   const [showKey, setShowKey] = useState(false);
   const [forceCustomModel, setForceCustomModel] = useState(false);
 
-  const effectiveProvider =
-    settings.provider === 'auto' ? serverStatus?.defaultProvider : settings.provider;
-  const defaultPlaceholder = defaultModelForProvider(effectiveProvider);
+  const effectiveProvider = settings.provider !== 'auto'
+    ? settings.provider
+    : settings.apiKey.trim()
+      ? aiProviderForKey(settings.apiKey.trim(), settings.baseUrl.trim())
+      : serverStatus?.defaultProvider;
+  const defaultPlaceholder = (effectiveProvider === serverStatus?.defaultProvider && serverStatus?.defaultModel)
+    || defaultModelForProvider(effectiveProvider);
+  const efforts = aiReasoningEfforts({
+    provider: effectiveProvider,
+    model: settings.model.trim() || defaultPlaceholder,
+    baseUrl: settings.baseUrl.trim(),
+  });
 
   const hasModelInList =
     fetchedModels.length > 0 && fetchedModels.some((m) => m.id === settings.model);
@@ -78,7 +88,8 @@ export function AiConfigForm({
             <option value="auto">
               Auto (
               {serverStatus?.serverConfigured
-                ? formatProviderLabel(serverStatus.defaultProvider)
+                || settings.apiKey.trim()
+                ? formatProviderLabel(effectiveProvider)
                 : 'detect from key'}
               )
             </option>
@@ -138,7 +149,7 @@ export function AiConfigForm({
                 type="text"
                 value={settings.model}
                 onChange={(e) => onChange((prev) => ({ ...prev, model: e.target.value }))}
-                placeholder={serverStatus?.defaultModel || defaultPlaceholder}
+                placeholder={defaultPlaceholder}
                 className="w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--fg)]"
               />
               {fetchedModels.length > 0 && (
@@ -153,6 +164,35 @@ export function AiConfigForm({
             </div>
           )}
         </div>
+      </div>
+
+      <div>
+        <label htmlFor={`${idPrefix}-effort`} className="block text-[11.5px] text-[var(--fg-muted)]">
+          Reasoning effort
+        </label>
+        <select
+          id={`${idPrefix}-effort`}
+          aria-describedby={`${idPrefix}-effort-help`}
+          disabled={efforts.length === 0}
+          value={efforts.some((effort) => effort === settings.reasoningEffort) ? settings.reasoningEffort : 'auto'}
+          onChange={(event) => {
+            const reasoningEffort = efforts.find((effort) => effort === event.target.value) ?? 'auto';
+            onChange((prev) => ({ ...prev, reasoningEffort }));
+          }}
+          className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--fg)] disabled:opacity-60"
+        >
+          <option value="auto">Model default</option>
+          {efforts.map((effort) => (
+            <option key={effort} value={effort}>
+              {effort === 'xhigh' ? 'Extra high' : effort[0].toUpperCase() + effort.slice(1)}
+            </option>
+          ))}
+        </select>
+        <p id={`${idPrefix}-effort-help`} className="mt-1 text-[11px] text-[var(--fg-muted)]">
+          {efforts.length === 0
+            ? 'This model has no adjustable reasoning effort.'
+            : 'Higher effort can take longer and use more tokens.'}
+        </p>
       </div>
 
       {fetchModelsError && (

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from './index.js';
-import { fetchAiModels, getAiStatus, readSystemOpenCodeGoKey } from './ai.js';
+import { fetchAiModels, getAiStatus, readSystemOpenCodeGoKey, runAiChat } from './ai.js';
 import { normalizeSlug } from './storage.js';
 
 const b64 = (bytes, fill) => Buffer.alloc(bytes, fill).toString('base64');
@@ -389,6 +389,88 @@ describe('CipherPad AI API', () => {
       systemKeyLoader,
       fetchImpl: () => assert.fail('Custom endpoint must not receive the server key'),
     }), { code: 'AI_NOT_CONFIGURED' });
+  });
+
+  it('forwards reasoning effort using the selected provider’s request format', async () => {
+    const cases = [
+      {
+        config: { apiKey: 'oc_fixture', reasoningEffort: 'max' },
+        endpoint: 'https://opencode.ai/zen/go/v1/chat/completions',
+        expected: { reasoning_effort: 'max' },
+      },
+      {
+        config: { provider: 'openai', model: 'gpt-5', reasoningEffort: 'low' },
+        endpoint: 'https://api.openai.com/v1/chat/completions',
+        expected: { reasoning_effort: 'low' },
+      },
+      {
+        config: { provider: 'openai', baseUrl: 'https://openrouter.ai/api/v1', reasoningEffort: 'medium' },
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        expected: { reasoning: { effort: 'medium' } },
+      },
+      {
+        config: { provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', reasoningEffort: 'high' },
+        endpoint: 'https://api.deepseek.com/v1/chat/completions',
+        expected: { reasoning_effort: 'high', thinking: { type: 'enabled' } },
+      },
+      {
+        config: { provider: 'gemini', model: 'gemini-2.5-flash', reasoningEffort: 'medium' },
+        endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+        expected: { generationConfig: { thinkingConfig: { thinkingBudget: 4096 } } },
+      },
+      {
+        config: { provider: 'gemini', model: 'gemini-3-pro-preview', reasoningEffort: 'high' },
+        endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-preview:generateContent',
+        expected: { generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } } },
+      },
+      {
+        config: { provider: 'anthropic', model: 'claude-sonnet-4-6', reasoningEffort: 'low' },
+        endpoint: 'https://api.anthropic.com/v1/messages',
+        expected: { output_config: { effort: 'low' }, thinking: { type: 'adaptive' } },
+      },
+    ];
+    for (const { config, endpoint, expected } of cases) {
+      const result = await runAiChat({
+        messages: [{ role: 'user', content: 'Hello' }],
+        providerConfig: { apiKey: 'test-key', ...config },
+      }, {
+        env: {},
+        systemKeyLoader: () => '',
+        fetchImpl: (url, init) => {
+          assert.equal(url, endpoint);
+          const body = JSON.parse(init.body);
+          for (const [key, value] of Object.entries(expected)) assert.deepEqual(body[key], value);
+          return Response.json({
+            choices: [{ message: { content: 'Hello' } }],
+            candidates: [{ content: { parts: [{ thought: true, text: 'Internal summary' }, { text: 'Hello' }] } }],
+            content: [{ type: 'text', text: 'Hello' }],
+          });
+        },
+      });
+      assert.equal(result.reply, 'Hello');
+    }
+  });
+
+  it('preserves model defaults and rejects unavailable reasoning levels before contacting the provider', async () => {
+    const body = { messages: [{ role: 'user', content: 'Hello' }] };
+    const options = { env: {}, systemKeyLoader: () => '' };
+    await runAiChat({
+      ...body,
+      providerConfig: { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'test-key', reasoningEffort: 'auto' },
+    }, {
+      ...options,
+      fetchImpl: (_url, init) => {
+        assert.equal('reasoning_effort' in JSON.parse(init.body), false);
+        return Response.json({ choices: [{ message: { content: 'Hello' } }] });
+      },
+    });
+    await assert.rejects(runAiChat({
+      ...body,
+      providerConfig: { apiKey: 'oc_fixture', reasoningEffort: 'medium' },
+    }, {
+      ...options,
+      fetchImpl: () => assert.fail('Unsupported effort must be rejected before sending the request'),
+    }), { code: 'UNSUPPORTED_REASONING_EFFORT' });
   });
 
   it('returns custom models and rejects redirects without forwarding the key', async () => {
