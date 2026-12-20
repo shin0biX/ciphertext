@@ -122,7 +122,7 @@ export async function encryptPadPayload(
   };
 }
 
-const MAX_TABS = 200;
+export const MAX_TABS = 200;
 const MAX_TITLE_LENGTH = 500;
 const MAX_CONTENT_LENGTH = 1_000_000;
 export const MAX_AI_CHAT_MESSAGES = 200;

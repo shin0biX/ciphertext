@@ -48,7 +48,7 @@ import {
 } from '../lib/ai';
 import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
 import { parseWorkspaceBackup } from '../lib/backup';
-import { derivePadSecrets, encryptPadPayload, generateSalt, isValidAiModelId, MAX_AI_CHAT_MESSAGES } from '../lib/crypto';
+import { derivePadSecrets, encryptPadPayload, generateSalt, isValidAiModelId, MAX_AI_CHAT_MESSAGES, MAX_TABS } from '../lib/crypto';
 import { buildNotesZip } from '../lib/exportNotes';
 import { normalizeFolder } from '../lib/folders';
 import {
@@ -64,10 +64,11 @@ import {   clearDraft, saveDraft } from '../lib/draft';
 import { clearAiEditHighlights, highlightAiEditInPreview, highlightMatches } from '../lib/highlight';
 import {
   isMarkdownFile,
-  markdownTitleFromFilename,
   MAX_MARKDOWN_FILES,
   MAX_MARKDOWN_FILE_BYTES,
+  noteTitleFromFilename,
 } from '../lib/importFiles';
+import { extractPdfText, isPdfFile, MAX_PDF_FILE_BYTES, PdfImportError } from '../lib/pdfImport';
 import { recordRecentWorkspace } from '../lib/recent';
 import { clamp, startPointerDrag } from '../lib/resize';
 import { restoreTabFromTrash, type TrashEntry } from '../lib/trash';
@@ -375,6 +376,7 @@ export function PadWorkspace({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const noteImportInputRef = useRef<HTMLInputElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const writeColumnRef = useRef<HTMLDivElement>(null);
@@ -670,12 +672,48 @@ export function PadWorkspace({
     [scheduleTimeout]
   );
 
-  const importMarkdownFiles = async (files: File[]) => {
+  const importNoteFiles = async (files: File[]) => {
     const batch = files.slice(0, MAX_MARKDOWN_FILES);
     let added = 0;
     let skipped = files.length - batch.length;
+    let firstError: string | null = null;
+    let truncatedNotice = false;
     const newTabs: NoteTab[] = [];
+    const noteError = (message: string) => {
+      firstError ??= message;
+    };
+    if (batch.some(isPdfFile)) {
+      showTempNotice('Reading PDF…');
+    }
     for (const file of batch) {
+      if (isPdfFile(file)) {
+        if (file.size > MAX_PDF_FILE_BYTES) {
+          skipped++;
+          noteError('PDF is too large (20 MB max)');
+          continue;
+        }
+        try {
+          const buffer = await file.arrayBuffer();
+          const result = await extractPdfText(buffer);
+          if (!result.content.trim()) {
+            skipped++;
+            noteError('No selectable text found in that PDF');
+            continue;
+          }
+          newTabs.push({
+            id: createTabId(),
+            title: noteTitleFromFilename(file.name),
+            content: result.content,
+            updatedAt: Date.now(),
+          });
+          added++;
+          if (result.truncated) truncatedNotice = true;
+        } catch (err) {
+          skipped++;
+          noteError(err instanceof PdfImportError ? err.message : 'Could not read that PDF');
+        }
+        continue;
+      }
       if (!isMarkdownFile(file) || file.size > MAX_MARKDOWN_FILE_BYTES) {
         skipped++;
         continue;
@@ -684,7 +722,7 @@ export function PadWorkspace({
         const content = await file.text();
         newTabs.push({
           id: createTabId(),
-          title: markdownTitleFromFilename(file.name),
+          title: noteTitleFromFilename(file.name),
           content,
           updatedAt: Date.now(),
         });
@@ -693,17 +731,33 @@ export function PadWorkspace({
         skipped++;
       }
     }
-    if (newTabs.length > 0) {
-      setTabs((prev) => [...newTabs, ...prev]);
-      setActiveTabId(newTabs[0].id);
+
+    // Keep the workspace within the saved-payload note limit.
+    let notesToAdd = newTabs;
+    if (tabs.length + newTabs.length > MAX_TABS) {
+      const room = Math.max(0, MAX_TABS - tabs.length);
+      notesToAdd = newTabs.slice(0, room);
+      skipped += newTabs.length - room;
+      if (notesToAdd.length > 0) noteError(`note limit is ${MAX_TABS}`);
+    }
+    added = notesToAdd.length;
+
+    if (notesToAdd.length > 0) {
+      setTabs((prev) => [...notesToAdd, ...prev]);
+      setActiveTabId(notesToAdd[0].id);
       setDirty(true);
     }
-    if (added > 0 && skipped === 0) {
-      showTempNotice(added === 1 ? `Added "${newTabs[0].title}"` : `Added ${added} notes`);
+    if (added > 0 && skipped === 0 && !truncatedNotice) {
+      showTempNotice(added === 1 ? `Added "${notesToAdd[0].title}"` : `Added ${added} notes`);
     } else if (added > 0) {
-      showTempNotice(`Added ${added} notes, skipped ${skipped}`);
+      const detail = firstError
+        ? firstError
+        : truncatedNotice
+          ? 'PDF text was truncated'
+          : `${skipped} skipped`;
+      showTempNotice(`Added ${added} ${added === 1 ? 'note' : 'notes'} (${detail})`);
     } else if (skipped > 0) {
-      showTempNotice('No Markdown files imported');
+      showTempNotice(firstError ?? 'No Markdown or PDF files imported');
     }
   };
 
@@ -712,7 +766,7 @@ export function PadWorkspace({
     setDragActive(false);
     if (files.length === 0) return;
     e.preventDefault();
-    void importMarkdownFiles(files);
+    void importNoteFiles(files);
   };
 
   const handleDragOverFiles = (e: React.DragEvent) => {
@@ -1581,7 +1635,7 @@ export function PadWorkspace({
     const pastedFiles = Array.from(e.clipboardData?.files ?? []).filter(isMarkdownFile);
     if (pastedFiles.length > 0) {
       e.preventDefault();
-      void importMarkdownFiles(pastedFiles);
+      void importNoteFiles(pastedFiles);
       return;
     }
     if (!autoFormatPaste) return;
@@ -1824,6 +1878,11 @@ export function PadWorkspace({
     () => [
       { id: 'new-note', label: 'New Note', shortcut: shortcuts.newNote, action: () => handleAddTab() },
       { id: 'export-zip', label: 'Export All Notes (.zip)', action: handleExportAllNotes },
+      {
+        id: 'import-notes',
+        label: 'Import .md or .pdf Notes',
+        action: () => noteImportInputRef.current?.click(),
+      },
       { id: 'share-note', label: 'Share Current Note', action: () => setShareTabId(activeTab.id) },
       {
         id: 'save',
@@ -2269,6 +2328,18 @@ export function PadWorkspace({
                     <span>Export Workspace (.json)</span>
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      noteImportInputRef.current?.click();
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Import .md / .pdf…</span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -2763,15 +2834,28 @@ export function PadWorkspace({
         onChange={(e) => void handleImportFile(e)}
       />
 
+      <input
+        ref={noteImportInputRef}
+        type="file"
+        accept=".md,.markdown,.mdx,.txt,.pdf,text/markdown,text/plain,application/pdf"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (files.length > 0) void importNoteFiles(files);
+        }}
+      />
+
       {dragActive && (
         <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-[var(--bg)]/80 p-6 backdrop-blur-[1px] print:hidden">
           <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--surface)] px-8 py-10 text-center shadow-popover">
             <Upload className="h-6 w-6 text-[var(--accent)]" aria-hidden="true" />
             <p className="text-[14px] font-medium text-[var(--fg)]">
-              Drop Markdown files to add notes
+              Drop Markdown or PDF files to add notes
             </p>
             <p className="text-[12px] text-[var(--fg-muted)]">
-              .md, .markdown, .mdx, or .txt up to 1 MB each
+              .md, .markdown, .mdx, .txt up to 1 MB · .pdf up to 20 MB
             </p>
           </div>
         </div>
