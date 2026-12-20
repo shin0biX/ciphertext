@@ -15,6 +15,7 @@ import {
 } from './ai.js';
 
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
+const SHARE_ID_REGEX = /^[a-f0-9]{32}$/;
 
 function isNonEmptyString(val, maxLen = 2_000_000) {
   return typeof val === 'string' && val.length > 0 && val.length <= maxLen;
@@ -113,6 +114,7 @@ export function createApp({
     app.post('/api/ai/chat', aiLimiter);
     app.post('/api/ai/models', aiLimiter);
     app.post('/api/ai/authorize', aiLimiter);
+    app.post('/api/shares', writeLimiter);
   }
 
   app.use(express.json({ limit: '2mb' }));
@@ -170,6 +172,50 @@ export function createApp({
     } catch (err) {
       return next(err);
     }
+  });
+
+  app.post('/api/shares', (req, res, next) => {
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object') {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Request body must be a JSON object.' });
+      }
+      if (typeof body.id !== 'string' || !SHARE_ID_REGEX.test(body.id)) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid share id.' });
+      }
+      const saltOk =
+        body.salt === '' || (typeof body.salt === 'string' && isBase64Bytes(body.salt, 16, 256));
+      if (!saltOk) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid salt.' });
+      }
+      if (!isBase64Bytes(body.iv, 12, 256)) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid IV.' });
+      }
+      if (!isBase64Bytes(body.ciphertext, null, 1_500_000)) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid or oversized ciphertext.' });
+      }
+      const share = store.createShare({
+        id: body.id,
+        salt: body.salt,
+        iv: body.iv,
+        ciphertext: body.ciphertext,
+      });
+      return res.status(201).json(share);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/api/shares/:id', (req, res) => {
+    const id = req.params.id;
+    if (typeof id !== 'string' || !SHARE_ID_REGEX.test(id)) {
+      return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid share id.' });
+    }
+    const share = store.getShare(id);
+    if (!share) {
+      return res.status(404).json({ error: 'SHARE_NOT_FOUND', message: 'This shared note was not found.' });
+    }
+    return res.json(share);
   });
 
   app.get('/api/pads/:slug/exists', (req, res) => {

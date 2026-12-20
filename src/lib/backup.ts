@@ -87,6 +87,9 @@ export function parseWorkspaceBackup(raw: string): PadPayload | null {
         typeof tab.updatedAt === 'number' && Number.isFinite(tab.updatedAt)
           ? tab.updatedAt
           : Date.now(),
+      ...(typeof tab.folder === 'string' && tab.folder.length <= 200 && tab.folder.trim()
+        ? { folder: tab.folder }
+        : {}),
     });
   }
 

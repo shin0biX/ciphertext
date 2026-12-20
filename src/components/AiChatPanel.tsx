@@ -11,6 +11,7 @@ import {
   FilePlus2,
   Loader2,
   Lock,
+  RefreshCw,
   RotateCcw,
   SendHorizontal,
   Sparkles,
@@ -18,6 +19,14 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import { aiProviderForKey, aiReasoningEfforts } from '../lib/ai-reasoning.mjs';
+import {
+  defaultModelForProvider,
+  formatProviderLabel,
+  type AiModelOption,
+  type AiServerStatus,
+  type AiSettings,
+} from '../lib/ai';
 import { clamp, startPointerDrag } from '../lib/resize';
 import type { AiChatMessage, AiContextScope, AiNoteAction, NoteTab, ThemeMode } from '../lib/types';
 import AiChatMarkdown from './AiChatMarkdown';
@@ -45,6 +54,13 @@ interface AiChatPanelProps {
   onUnlockOpenCode: (password: string) => Promise<void>;
   onLockOpenCode: () => void;
   onChangeScope: (scope: AiContextScope) => void;
+  aiSettings: AiSettings;
+  aiServerStatus: AiServerStatus | null;
+  fetchedModels: AiModelOption[];
+  fetchingModels: boolean;
+  fetchModelsError: string | null;
+  onChangeAiSettings: (updater: (prev: AiSettings) => AiSettings) => void;
+  onFetchAiModels: () => void;
   onSend: (prompt: string) => void;
   onCancel: () => void;
   onClearChat: () => void;
@@ -221,6 +237,13 @@ export function AiChatPanel({
   onUnlockOpenCode,
   onLockOpenCode,
   onChangeScope,
+  aiSettings,
+  aiServerStatus,
+  fetchedModels,
+  fetchingModels,
+  fetchModelsError,
+  onChangeAiSettings,
+  onFetchAiModels,
   onSend,
   onCancel,
   onClearChat,
@@ -230,20 +253,46 @@ export function AiChatPanel({
   onOpenAiSettings,
   inputRef,
 }: AiChatPanelProps) {
+  const defaultComposerHeight =
+    typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches ? 52 : 42;
   const [draft, setDraft] = useState('');
-  const [composerHeight, setComposerHeight] = useState(42);
+  const [composerHeight, setComposerHeight] = useState(defaultComposerHeight);
   const [unlockDraft, setUnlockDraft] = useState('');
   const [showUnlockPassword, setShowUnlockPassword] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const localInputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const effectiveInputRef = inputRef ?? localInputRef;
 
   useEffect(() => {
     if (!open) return;
     window.requestAnimationFrame(() => effectiveInputRef.current?.focus());
   }, [open, effectiveInputRef]);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const closeOnOutside = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const closeOnEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setModelMenuOpen(false);
+    };
+    window.addEventListener('mousedown', closeOnOutside);
+    window.addEventListener('keydown', closeOnEsc);
+    return () => {
+      window.removeEventListener('mousedown', closeOnOutside);
+      window.removeEventListener('keydown', closeOnEsc);
+    };
+  }, [modelMenuOpen]);
+
+  useEffect(() => {
+    if (!open || opencodeLocked) setModelMenuOpen(false);
+  }, [open, opencodeLocked]);
 
   useEffect(() => {
     if (!open) return;
@@ -283,6 +332,25 @@ export function AiChatPanel({
     }
   };
 
+  const effectiveProvider =
+    aiSettings.provider !== 'auto'
+      ? aiSettings.provider
+      : aiSettings.apiKey.trim()
+        ? aiProviderForKey(aiSettings.apiKey.trim(), aiSettings.baseUrl.trim())
+        : aiServerStatus?.defaultProvider;
+  const defaultQuickModel =
+    (effectiveProvider === aiServerStatus?.defaultProvider && aiServerStatus?.defaultModel) ||
+    defaultModelForProvider(effectiveProvider);
+  const currentQuickModel = aiSettings.model.trim() || defaultQuickModel;
+  const quickEfforts = aiReasoningEfforts({
+    provider: effectiveProvider,
+    model: currentQuickModel,
+    baseUrl: aiSettings.baseUrl.trim(),
+  });
+  const quickEffortValue = quickEfforts.some((effort) => effort === aiSettings.reasoningEffort)
+    ? aiSettings.reasoningEffort
+    : 'auto';
+
   const starterPrompts = [
     {
       label: 'Summarize note',
@@ -314,7 +382,7 @@ export function AiChatPanel({
     <aside
       aria-label="AI Assistant"
       style={{ '--ai-width': `${width}px` } as React.CSSProperties}
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-[var(--border)] bg-[var(--sidebar)] shadow-popover md:relative md:inset-auto md:z-auto md:w-[var(--ai-width)] md:max-w-[70vw] md:shrink-0 md:shadow-none print:hidden"
+      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-none flex-col border-l border-[var(--border)] bg-[var(--sidebar)] pt-safe shadow-popover md:relative md:inset-auto md:z-auto md:w-[var(--ai-width)] md:max-w-[70vw] md:shrink-0 md:pt-0 md:shadow-none print:hidden"
     >
       <ResizeHandle
         orientation="vertical"
@@ -329,9 +397,103 @@ export function AiChatPanel({
       />
       {/* Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--toolbar)] px-3">
-        <div className="flex items-center gap-1.5">
-          <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-          <span className="text-[12.5px] font-semibold text-[var(--fg)]">AI Assistant</span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          <span className="shrink-0 text-[12.5px] font-semibold text-[var(--fg)]">AI Assistant</span>
+          {hasKey && !opencodeLocked && (
+            <div className="relative min-w-0" ref={modelMenuRef}>
+              <button
+                type="button"
+                onClick={() => setModelMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={modelMenuOpen}
+                aria-label={`AI model: ${currentQuickModel}`}
+                title="Switch model and reasoning effort"
+                className="cursor-pointer inline-flex h-6 min-w-0 max-w-[150px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[11px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+              >
+                <span className="truncate">{currentQuickModel}</span>
+                <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </button>
+              {modelMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Quick AI settings"
+                  className="absolute left-0 top-8 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 shadow-popover"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="quick-ai-model" className="text-[11.5px] text-[var(--fg-muted)]">
+                        Model · {formatProviderLabel(effectiveProvider)}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={onFetchAiModels}
+                        disabled={fetchingModels}
+                        className="cursor-pointer inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                      >
+                        {fetchingModels ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+                    <input
+                      id="quick-ai-model"
+                      type="text"
+                      list="quick-ai-model-options"
+                      value={aiSettings.model}
+                      onChange={(e) => onChangeAiSettings((prev) => ({ ...prev, model: e.target.value }))}
+                      placeholder={defaultQuickModel}
+                      autoComplete="off"
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--fg)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                    <datalist id="quick-ai-model-options">
+                      {fetchedModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.free ? `${m.id} (free)` : m.id}
+                        </option>
+                      ))}
+                    </datalist>
+                    {fetchedModels.length === 0 && !fetchModelsError && (
+                      <p className="mt-1 text-[10.5px] text-[var(--fg-muted)]">
+                        Tap Refresh to load the model list, or type a model id.
+                      </p>
+                    )}
+                    {fetchModelsError && (
+                      <p role="alert" className="mt-1 text-[10.5px] text-[var(--danger)]">
+                        {fetchModelsError}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label htmlFor="quick-ai-effort" className="text-[11.5px] text-[var(--fg-muted)]">
+                      Reasoning effort
+                    </label>
+                    <select
+                      id="quick-ai-effort"
+                      disabled={quickEfforts.length === 0}
+                      value={quickEffortValue}
+                      onChange={(e) => {
+                        const reasoningEffort =
+                          quickEfforts.find((effort) => effort === e.target.value) ?? 'auto';
+                        onChangeAiSettings((prev) => ({ ...prev, reasoningEffort }));
+                      }}
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--fg)] disabled:opacity-60"
+                    >
+                      <option value="auto">Model default</option>
+                      {quickEfforts.map((effort) => (
+                        <option key={effort} value={effort}>
+                          {effort === 'xhigh' ? 'Extra high' : effort[0].toUpperCase() + effort.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
@@ -581,7 +743,7 @@ export function AiChatPanel({
       </div>
 
       {/* Composer */}
-      <div className="relative shrink-0 border-t border-[var(--border)] bg-[var(--toolbar)] p-2.5">
+      <div className="relative shrink-0 border-t border-[var(--border)] bg-[var(--toolbar)] p-2.5 pb-safe">
         <ResizeHandle
           orientation="horizontal"
           label="Resize chat input"
@@ -590,7 +752,7 @@ export function AiChatPanel({
           max={260}
           onStartDrag={startComposerResize}
           onStep={(delta) => setComposerHeight((h) => clamp(h - delta, 42, 260))}
-          onReset={() => setComposerHeight(42)}
+          onReset={() => setComposerHeight(defaultComposerHeight)}
           className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize transition-colors hover:bg-[var(--accent)]/35 focus-visible:bg-[var(--accent)]/50"
         />
         {selectionText.trim() && (

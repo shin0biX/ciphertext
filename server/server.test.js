@@ -976,3 +976,90 @@ describe('CipherPad AI API', () => {
     }
   });
 });
+
+describe('CipherPad share links', () => {
+  let app;
+  let server;
+  let baseUrl;
+  let tmpDistDir;
+
+  before(async () => {
+    tmpDistDir = fs.mkdtempSync(path.join(os.tmpdir(), '.cipherpad-share-'));
+    fs.writeFileSync(path.join(tmpDistDir, 'index.html'), '<!doctype html><html><body>OK</body></html>');
+    app = createApp({ dbPath: ':memory:', distDir: tmpDistDir, enableRateLimit: false });
+    await new Promise((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        baseUrl = `http://127.0.0.1:${server.address().port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    app.locals.store.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDistDir, { recursive: true, force: true });
+  });
+
+  it('creates and reads encrypted shares, and supports password-protected shares', async () => {
+    const directId = 'a'.repeat(32);
+    const created = await fetch(`${baseUrl}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: directId, salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+    });
+    assert.equal(created.status, 201);
+    assert.equal((await created.json()).id, directId);
+
+    const fetched = await fetch(`${baseUrl}/api/shares/${directId}`);
+    assert.equal(fetched.status, 200);
+    const record = await fetched.json();
+    assert.equal(record.id, directId);
+    assert.equal(record.salt, '');
+    assert.equal(record.iv, IV_1);
+    assert.equal(record.ciphertext, CIPHERTEXT_1);
+
+    const protectedId = 'b'.repeat(32);
+    const protectedRes = await fetch(`${baseUrl}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: protectedId, salt: SALT, iv: IV_2, ciphertext: CIPHERTEXT_2 }),
+    });
+    assert.equal(protectedRes.status, 201);
+    const protectedRecord = await (await fetch(`${baseUrl}/api/shares/${protectedId}`)).json();
+    assert.equal(protectedRecord.salt, SALT);
+
+    const duplicate = await fetch(`${baseUrl}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: directId, salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+    });
+    assert.equal(duplicate.status, 409);
+  });
+
+  it('rejects invalid share ids, bodies, and missing shares', async () => {
+    assert.equal((await fetch(`${baseUrl}/api/shares/not-an-id`)).status, 400);
+    assert.equal((await fetch(`${baseUrl}/api/shares/${'c'.repeat(32)}`)).status, 404);
+
+    const badBody = await fetch(`${baseUrl}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'bad', salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+    });
+    assert.equal(badBody.status, 400);
+
+    const badSalt = await fetch(`${baseUrl}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'd'.repeat(32), salt: b64(8, 1), iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+    });
+    assert.equal(badSalt.status, 400);
+
+    const badCipher = await fetch(`${baseUrl}/api/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'e'.repeat(32), salt: '', iv: IV_1, ciphertext: '***' }),
+    });
+    assert.equal(badCipher.status, 400);
+  });
+});

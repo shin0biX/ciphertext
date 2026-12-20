@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { LandingPage } from './components/LandingPage';
 import { PadWorkspace, type SessionSecrets } from './components/PadWorkspace';
+import { SharedNoteView } from './components/SharedNoteView';
 import { UnlockCard } from './components/UnlockCard';
 import { fetchPad } from './lib/api';
 import { decryptPadPayload, DecryptionError, derivePadSecrets, isValidSlug, normalizeClientSlug } from './lib/crypto';
@@ -23,6 +24,11 @@ function createDefaultPayload(): PadPayload {
       },
     ],
   };
+}
+
+function getShareIdFromLocation(): string | null {
+  const match = window.location.pathname.match(/^\/s\/([a-f0-9]{32})\/?$/);
+  return match ? match[1] : null;
 }
 
 function getSlugFromLocation(): string | null {
@@ -50,7 +56,10 @@ function getInitialTheme(): ThemeMode {
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
-  const [routeSlug, setRouteSlug] = useState<string | null>(() => getSlugFromLocation());
+  const [shareId, setShareId] = useState<string | null>(() => getShareIdFromLocation());
+  const [routeSlug, setRouteSlug] = useState<string | null>(() =>
+    getShareIdFromLocation() ? null : getSlugFromLocation()
+  );
 
   const [loadingPad, setLoadingPad] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -77,7 +86,9 @@ export function App() {
   // Handle browser back/forward navigation
   useEffect(() => {
     const onPopState = () => {
-      setRouteSlug(getSlugFromLocation());
+      const nextShareId = getShareIdFromLocation();
+      setShareId(nextShareId);
+      setRouteSlug(nextShareId ? null : getSlugFromLocation());
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -105,6 +116,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (shareId) return;
     if (!routeSlug || routeSlug === '__INVALID__') {
       setEncryptedRecord(null);
       setUnlockedPayload(null);
@@ -117,9 +129,10 @@ export function App() {
 
   const navigateTo = useCallback((slug: string | null) => {
     const nextPath = slug ? `/${encodeURIComponent(slug)}` : '/';
-    if (window.location.pathname !== nextPath) {
+    if (window.location.pathname !== nextPath || window.location.hash) {
       window.history.pushState(null, '', nextPath);
     }
+    setShareId(null);
     setRouteSlug(slug);
   }, []);
 
@@ -210,6 +223,17 @@ export function App() {
       throw err;
     }
   }, [encryptedRecord, routeSlug, sessionSecrets]);
+
+  if (shareId) {
+    return (
+      <SharedNoteView
+        shareId={shareId}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onBackHome={() => navigateTo(null)}
+      />
+    );
+  }
 
   if (!routeSlug) {
     return (

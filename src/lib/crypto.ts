@@ -208,6 +208,9 @@ function isValidPayload(parsed: unknown): parsed is PadPayload {
     if (typeof tab.title !== 'string' || tab.title.length > MAX_TITLE_LENGTH) return false;
     if (typeof tab.content !== 'string' || tab.content.length > MAX_CONTENT_LENGTH) return false;
     if (typeof tab.updatedAt !== 'number' || !Number.isFinite(tab.updatedAt)) return false;
+    if (tab.folder !== undefined && (typeof tab.folder !== 'string' || tab.folder.length > 200)) {
+      return false;
+    }
     ids.add(tab.id);
   }
   if (!isValidAiChat(p.aiChat)) return false;

@@ -23,6 +23,7 @@ import {
   Save,
   Search,
   Settings,
+  Share2,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -48,6 +49,8 @@ import {
 import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
 import { parseWorkspaceBackup } from '../lib/backup';
 import { derivePadSecrets, encryptPadPayload, generateSalt, isValidAiModelId, MAX_AI_CHAT_MESSAGES } from '../lib/crypto';
+import { buildNotesZip } from '../lib/exportNotes';
+import { normalizeFolder } from '../lib/folders';
 import {
   formatNotePreview,
   formatObsidianNote,
@@ -85,6 +88,7 @@ import { Modal } from './Modal';
 import { PasswordInput } from './PasswordInput';
 import { ResizeHandle } from './ResizeHandle';
 import { SelectionToolbar } from './SelectionToolbar';
+import { ShareNoteModal } from './ShareNoteModal';
 import { Sidebar } from './Sidebar';
 import { ThemeToggle } from './ThemeToggle';
 import { WorkspacePrint } from './WorkspacePrint';
@@ -236,8 +240,8 @@ function createTabId(): string {
   );
 }
 
-function downloadFile(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
+function downloadFile(filename: string, content: string | Blob, mimeType: string) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -313,6 +317,7 @@ export function PadWorkspace({
   } | null>(null);
   const [trash, setTrash] = useState<TrashEntry[]>([]);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [shareTabId, setShareTabId] = useState<string | null>(null);
 
   // AI assistant state (chat history persists encrypted in PadPayload)
   const [aiOpen, setAiOpen] = useState(false);
@@ -844,19 +849,35 @@ export function PadWorkspace({
     void performReload();
   }, [dirty, performReload]);
 
-  const handleAddTab = useCallback(() => {
+  const handleAddTab = useCallback((folder?: string) => {
     const nextIndex = tabs.length + 1;
+    const normalized = normalizeFolder(folder);
     const newTab: NoteTab = {
       id: createTabId(),
       title: `Untitled ${nextIndex}`,
       content: '',
       updatedAt: Date.now(),
+      ...(normalized ? { folder: normalized } : {}),
     };
     setTabs((prev) => [newTab, ...prev]);
     setActiveTabId(newTab.id);
     setDirty(true);
     window.requestAnimationFrame(() => editorRef.current?.focus());
   }, [tabs.length]);
+
+  const handleMoveTabToFolder = useCallback((tabId: string, folder: string) => {
+    const normalized = normalizeFolder(folder);
+    const now = Date.now();
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== tabId) return t;
+        if (normalized) return { ...t, folder: normalized, updatedAt: now };
+        const { folder: _drop, ...rest } = t;
+        return { ...rest, updatedAt: now };
+      })
+    );
+    setDirty(true);
+  }, []);
 
   const handleRenameTab = useCallback((tabId: string, newTitle: string) => {
     const now = Date.now();
@@ -875,6 +896,7 @@ export function PadWorkspace({
         title: `${source.title} (Copy)`,
         content: source.content,
         updatedAt: Date.now(),
+        ...(source.folder ? { folder: source.folder } : {}),
       };
       const idx = tabs.findIndex((t) => t.id === tabId);
       setTabs((prev) => [...prev.slice(0, idx + 1), dup, ...prev.slice(idx + 1)]);
@@ -883,6 +905,36 @@ export function PadWorkspace({
     },
     [tabs]
   );
+
+  const exportNoteTab = useCallback(
+    (tab: NoteTab) => {
+      const safeTitle =
+        tab.title
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'note';
+      downloadFile(`${slug}-${safeTitle}.md`, tab.content, 'text/markdown');
+    },
+    [slug]
+  );
+
+  const handleExportTab = useCallback(
+    (tabId: string) => {
+      const tab = tabs.find((t) => t.id === tabId);
+      if (tab) exportNoteTab(tab);
+    },
+    [exportNoteTab, tabs]
+  );
+
+  const handleExportAllNotes = useCallback(() => {
+    downloadFile(`${slug}-notes.zip`, new Blob([buildNotesZip(tabs) as BlobPart], { type: 'application/zip' }), 'application/zip');
+    showTempNotice(`Exported ${tabs.length} ${tabs.length === 1 ? 'note' : 'notes'} as .zip`);
+  }, [showTempNotice, slug, tabs]);
+
+  const handleShareTab = useCallback((tabId: string) => {
+    setShareTabId(tabId);
+  }, []);
 
   const handleReorderTab = useCallback((sourceId: string, targetId: string) => {
     setTabs((prev) => {
@@ -1770,7 +1822,9 @@ export function PadWorkspace({
 
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
-      { id: 'new-note', label: 'New Note', shortcut: shortcuts.newNote, action: handleAddTab },
+      { id: 'new-note', label: 'New Note', shortcut: shortcuts.newNote, action: () => handleAddTab() },
+      { id: 'export-zip', label: 'Export All Notes (.zip)', action: handleExportAllNotes },
+      { id: 'share-note', label: 'Share Current Note', action: () => setShareTabId(activeTab.id) },
       {
         id: 'save',
         label: sessionSecrets ? 'Save Workspace' : 'Encrypt & Save Workspace',
@@ -1874,8 +1928,8 @@ export function PadWorkspace({
         />
       )}
       {/* Compact Native Top Toolbar (48px) */}
-      <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2.5 sm:px-3.5 pt-safe print:hidden">
-        <div className="flex h-full items-center justify-between gap-2">
+      <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2 sm:px-3.5 pt-safe print:hidden">
+        <div className="flex h-full items-center justify-between gap-1.5 sm:gap-2">
           {/* Left: Sidebar toggle + Wordmark + Workspace Slug + Sync Status */}
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <button
@@ -1906,7 +1960,7 @@ export function PadWorkspace({
 
             <span className="hidden h-3.5 w-px bg-[var(--border)] sm:inline-block" aria-hidden="true" />
 
-            <span className="truncate font-mono text-[12.5px] font-medium text-[var(--fg)] max-w-[120px] sm:max-w-[200px]">
+            <span className="truncate font-mono text-[12.5px] font-medium text-[var(--fg)] max-w-[76px] sm:max-w-[200px]">
               /{slug}
             </span>
 
@@ -2026,7 +2080,7 @@ export function PadWorkspace({
               onClick={handleCopyUrl}
               title="Copy workspace link"
               aria-label="Copy workspace link"
-              className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+              className="cursor-pointer hidden h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] sm:inline-flex"
             >
               {copiedUrl ? (
                 <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden="true" />
@@ -2041,7 +2095,7 @@ export function PadWorkspace({
               disabled={reloading || saving}
               title="Reload from server"
               aria-label="Reload from server"
-              className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] disabled:opacity-45"
+              className="cursor-pointer hidden h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] disabled:opacity-45 sm:inline-flex"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${reloading ? 'animate-spin' : ''}`}
@@ -2164,14 +2218,38 @@ export function PadWorkspace({
                     role="menuitem"
                     onClick={() => {
                       setMenuOpen(false);
-                      const safeTitle =
-                        activeTab.title.toLowerCase().replace(/[^a-z0-9-_]+/g, '-') || 'note';
-                      downloadFile(`${slug}-${safeTitle}.md`, activeTab.content, 'text/markdown');
+                      setShareTabId(activeTab.id);
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Share Note…</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      exportNoteTab(activeTab);
                     }}
                     className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
                   >
                     <Download className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
                     <span>Export Note (.md)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      handleExportAllNotes();
+                    }}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Export All Notes (.zip)</span>
                   </button>
 
                   <button
@@ -2365,11 +2443,15 @@ export function PadWorkspace({
           searchInputRef={searchInputRef}
           onSearchChange={setSearchQuery}
           onSelectTab={setActiveTabId}
-          onCreateTab={handleAddTab}
+          onCreateTab={() => handleAddTab()}
+          onCreateTabInFolder={(folder) => handleAddTab(folder)}
           onRenameTab={handleRenameTab}
           onDuplicateTab={handleDuplicateTab}
           onDeleteTab={handleDeleteTab}
           onReorderTab={handleReorderTab}
+          onMoveTabToFolder={handleMoveTabToFolder}
+          onExportTab={handleExportTab}
+          onShareTab={handleShareTab}
           onOpenSettings={() => setSettingsSection('editor')}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -2652,6 +2734,13 @@ export function PadWorkspace({
           onUnlockOpenCode={handleUnlockOpenCode}
           onLockOpenCode={handleLockOpenCode}
           onChangeScope={updateAiScope}
+          aiSettings={aiSettings}
+          aiServerStatus={aiServerStatus}
+          fetchedModels={aiModels}
+          fetchingModels={aiFetchingModels}
+          fetchModelsError={aiModelsError}
+          onChangeAiSettings={updateAiSettings}
+          onFetchAiModels={() => void handleFetchAiModels()}
           onSend={(prompt) => void handleSendAiPrompt(prompt)}
           onCancel={() => {
             aiAbortRef.current?.abort();
@@ -3085,6 +3174,13 @@ export function PadWorkspace({
           </div>
         </div>
       </Modal>
+
+      {/* Share Note Modal */}
+      <ShareNoteModal
+        open={Boolean(shareTabId)}
+        onClose={() => setShareTabId(null)}
+        tab={tabs.find((t) => t.id === shareTabId) ?? activeTab}
+      />
 
       {/* Trash Modal */}
       <Modal

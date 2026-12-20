@@ -52,6 +52,13 @@ export function createPadStore(dbPath = path.join(process.cwd(), 'data', 'cipher
     }
   }
   db.exec(`
+    CREATE TABLE IF NOT EXISTS shares (
+      id TEXT PRIMARY KEY,
+      salt TEXT NOT NULL,
+      iv TEXT NOT NULL,
+      ciphertext TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS pads (
       slug TEXT PRIMARY KEY,
       salt TEXT NOT NULL,
@@ -81,6 +88,12 @@ export function createPadStore(dbPath = path.join(process.cwd(), 'data', 'cipher
     WHERE slug = ? AND version = ?
   `);
   const stmtDelete = db.prepare('DELETE FROM pads WHERE slug = ?');
+  const stmtInsertShare = db.prepare(
+    'INSERT INTO shares (id, salt, iv, ciphertext, created_at) VALUES (?, ?, ?, ?, ?)'
+  );
+  const stmtGetShare = db.prepare(
+    'SELECT id, salt, iv, ciphertext, created_at FROM shares WHERE id = ?'
+  );
 
   return {
     exists(slug) {
@@ -175,6 +188,31 @@ export function createPadStore(dbPath = path.join(process.cwd(), 'data', 'cipher
         }
         throw err;
       }
+    },
+
+    createShare({ id, salt, iv, ciphertext }) {
+      const now = Date.now();
+      try {
+        stmtInsertShare.run(id, salt, iv, ciphertext, now);
+      } catch (err) {
+        if (String(err.message).includes('UNIQUE') || String(err.message).includes('PRIMARY')) {
+          throw new StorageError('SHARE_EXISTS', 'Share link already exists.', 409);
+        }
+        throw err;
+      }
+      return { id, createdAt: now };
+    },
+
+    getShare(id) {
+      const row = stmtGetShare.get(id);
+      if (!row) return null;
+      return {
+        id: row.id,
+        salt: row.salt,
+        iv: row.iv,
+        ciphertext: row.ciphertext,
+        createdAt: row.created_at,
+      };
     },
 
     remove({ slug, verifier }) {

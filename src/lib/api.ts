@@ -1,4 +1,4 @@
-import type { PadFetchResult, SavePadResponse } from './types';
+import type { EncryptedShareRecord, PadFetchResult, SavePadResponse } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -67,6 +67,26 @@ export async function updatePad(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  return parseJson(res);
+}
+
+export async function createShare(body: {
+  id: string;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+}): Promise<{ id: string; createdAt: number }> {
+  const res = await fetch('/api/shares', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return parseJson(res);
+}
+
+export async function fetchShare(id: string): Promise<EncryptedShareRecord> {
+  const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, { cache: 'no-store' });
   return parseJson(res);
 }
 

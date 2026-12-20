@@ -3,6 +3,7 @@ export interface NoteTab {
   title: string;
   content: string;
   updatedAt: number;
+  folder?: string;
 }
 
 export type AiProvider = 'opencode' | 'gemini' | 'anthropic' | 'openai';
@@ -95,3 +96,17 @@ export interface SavePadResponse {
 
 export type EditorMode = 'edit' | 'split' | 'preview';
 export type ThemeMode = 'light' | 'dark';
+
+export interface SharedNotePayload {
+  title: string;
+  content: string;
+  createdAt: number;
+}
+
+export interface EncryptedShareRecord {
+  id: string;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+  createdAt: number;
+}

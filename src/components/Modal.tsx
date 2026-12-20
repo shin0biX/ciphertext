@@ -69,7 +69,7 @@ export function Modal({
           onClose();
         }
       }}
-      className={`m-auto w-[calc(100%-2rem)] ${maxWidthClass} rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0 text-[var(--fg)] shadow-popover`}
+      className={`m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0 text-[var(--fg)] shadow-popover ${maxWidthClass}`}
     >
       <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-3.5">
         <div>
