@@ -151,13 +151,33 @@ describe('Mermaid Markdown preview', () => {
       container.innerHTML = await preview.renderDiagrams!();
       const svg = decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '');
       expect(svg).toContain('SYN-ACK');
-      expect(svg).toContain('#1a222d');
-      expect(svg).toContain('#f0f4fa');
+      expect(svg).toContain('#242529');
+      expect(svg).toContain('#e6e7eb');
+      expect(svg).not.toContain('linearGradient');
     }
     const print = prepareMarkdownPreview(content, { print: true });
     container.innerHTML = await print.renderDiagrams!();
     expect(container.querySelector('.mermaid-diagram-print img')).not.toBeNull();
-    expect(decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '')).not.toContain('#1a222d');
+    expect(decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '')).not.toContain('#242529');
+  });
+
+  it('renders flowcharts with matte borders and no neon gradient', async () => {
+    const content = [
+      '```mermaid',
+      'flowchart TD',
+      '    A["Browser"] --> B{"Allowed?"}',
+      '    B -->|yes| C[("Database")]',
+      '```',
+    ].join('\n');
+    const preview = prepareMarkdownPreview(content, { chat: true, theme: 'dark' });
+    const container = document.createElement('div');
+    container.innerHTML = await preview.renderDiagrams!();
+    const svg = decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '');
+    expect(svg).toContain('#242529');
+    expect(svg).toContain('#454852');
+    expect(svg).not.toContain('linearGradient');
+    expect(svg).not.toContain('#0042eb');
+    expect(svg).not.toContain('#eb0042');
   });
 });
 
