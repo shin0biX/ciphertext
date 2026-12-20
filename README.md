@@ -39,7 +39,7 @@ Environment variables:
 - `OPENCODE_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` (optional shared server keys for the AI Assistant). CipherPad uses the system OpenCode Go credential as a fallback in local development. On a public deployment, configure a shared key only if visitors should be allowed to use it.
 - `AI_PROVIDER` (`opencode`, `gemini`, `anthropic`, or `openai`), `OPENCODE_MODEL`, `OPENCODE_BASE_URL`, `GEMINI_MODEL`, `ANTHROPIC_MODEL`, `ANTHROPIC_BASE_URL`, `OPENAI_MODEL`, `OPENAI_BASE_URL` (optional AI defaults). `ALLOW_LOCAL_AI_URLS=1` enables loopback AI endpoints in local development.
 
-In **AI Assistant → Key & Model**, enter a provider key, choose a provider or set a custom HTTPS endpoint, then use **Fetch models**. CipherPad sends your chat and the selected note context to that provider when you submit a message. Custom endpoints require their own API key.
+In **Workspace Settings → AI Assistant**, enter a provider key, choose a provider or set a custom HTTPS endpoint, then use **Fetch models**. CipherPad sends your chat and the selected note context to that provider when you submit a message. Custom endpoints require their own API key.
 
 ## Deployment Notes
 

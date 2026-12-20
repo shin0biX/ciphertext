@@ -7,24 +7,15 @@ import {
   Eraser,
   FileEdit,
   FilePlus2,
-  KeyRound,
   Loader2,
   RotateCcw,
   SendHorizontal,
-  Settings,
   Sparkles,
   Square,
   Type,
   X,
 } from 'lucide-react';
-import {
-  defaultModelForProvider,
-  type AiModelOption,
-  type AiServerStatus,
-  type AiSettings,
-} from '../lib/ai';
 import type { AiChatMessage, AiContextScope, AiNoteAction, NoteTab } from '../lib/types';
-import { AiConfigForm, formatProviderLabel } from './AiConfigForm';
 
 interface AiChatPanelProps {
   open: boolean;
@@ -36,13 +27,8 @@ interface AiChatPanelProps {
   tabs: NoteTab[];
   selectionText: string;
   onClearSelection: () => void;
-  settings: AiSettings;
-  onUpdateSettings: (updater: (prev: AiSettings) => AiSettings) => void;
-  serverStatus: AiServerStatus | null;
-  fetchedModels: AiModelOption[];
-  fetchingModels: boolean;
-  fetchModelsError: string | null;
-  onFetchModels: () => void;
+  contextScope: AiContextScope;
+  hasKey: boolean;
   onChangeScope: (scope: AiContextScope) => void;
   onSend: (prompt: string) => void;
   onCancel: () => void;
@@ -208,13 +194,8 @@ export function AiChatPanel({
   tabs,
   selectionText,
   onClearSelection,
-  settings,
-  onUpdateSettings,
-  serverStatus,
-  fetchedModels,
-  fetchingModels,
-  fetchModelsError,
-  onFetchModels,
+  contextScope,
+  hasKey,
   onChangeScope,
   onSend,
   onCancel,
@@ -226,7 +207,6 @@ export function AiChatPanel({
   inputRef,
 }: AiChatPanelProps) {
   const [draft, setDraft] = useState('');
-  const [configOpen, setConfigOpen] = useState(false);
   const [renderMd, setRenderMd] = useState<((md: string) => string) | null>(null);
   const localInputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -255,16 +235,6 @@ export function AiChatPanel({
   }, [open, messages.length, sending]);
 
   if (!open) return null;
-
-  const hasKey = Boolean(settings.apiKey.trim() || serverStatus?.serverConfigured);
-  const activeProvider =
-    settings.provider === 'auto' ? serverStatus?.defaultProvider : settings.provider;
-  const activeModel =
-    settings.model.trim() ||
-    (settings.provider === 'auto' || settings.provider === serverStatus?.defaultProvider
-      ? serverStatus?.defaultModel
-      : null) ||
-    (activeProvider ? defaultModelForProvider(activeProvider) : 'Not set');
 
   const submitPrompt = () => {
     const trimmed = draft.trim();
@@ -325,30 +295,6 @@ export function AiChatPanel({
           )}
           <button
             type="button"
-            onClick={() => setConfigOpen((v) => !v)}
-            title="Configure API key and model"
-            aria-expanded={configOpen}
-            aria-label="Configure AI key and model"
-            className={`cursor-pointer inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
-              configOpen
-                ? 'bg-[var(--accent-soft)] text-[var(--fg)]'
-                : 'text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]'
-            }`}
-          >
-            <KeyRound className="h-3 w-3" aria-hidden="true" />
-            <span>Key &amp; Model</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAiSettings}
-            title="Workspace settings"
-            aria-label="AI settings"
-            className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
-          >
-            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
             onClick={onClose}
             title="Close AI Assistant"
             aria-label="Close AI Assistant"
@@ -377,9 +323,9 @@ export function AiChatPanel({
               key={scope}
               type="button"
               onClick={() => onChangeScope(scope)}
-              aria-pressed={settings.contextScope === scope}
+              aria-pressed={contextScope === scope}
               className={`cursor-pointer rounded py-1 font-medium transition-colors ${
-                settings.contextScope === scope
+                contextScope === scope
                   ? 'bg-[var(--surface)] text-[var(--fg)] shadow-xs'
                   : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
               }`}
@@ -389,42 +335,14 @@ export function AiChatPanel({
           ))}
         </div>
         <p className="mt-1.5 text-[11px] text-[var(--fg-muted)]">
-          {settings.contextScope === 'none'
+          {contextScope === 'none'
             ? 'Sends chat history and your message to the AI provider.'
-            : settings.contextScope === 'all'
+            : contextScope === 'all'
               ? 'Shares workspace notes with the AI provider when you send a message.'
               : `Shares "${activeTab.title || 'Untitled'}" with the AI provider when you send a message.`}
         </p>
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--fg-muted)]">
-          <span className="truncate font-mono">
-            {formatProviderLabel(activeProvider)} · {activeModel}
-            {settings.apiKey.trim() ? ' (custom key)' : serverStatus?.serverConfigured ? ' (system key)' : ''}
-          </span>
-          <button
-            type="button"
-            onClick={() => setConfigOpen((v) => !v)}
-            className="cursor-pointer shrink-0 font-medium text-[var(--accent)] hover:underline"
-          >
-            {configOpen ? 'Hide config' : 'Change'}
-          </button>
-        </div>
       </div>
-
-      {configOpen && (
-        <div className="border-b border-[var(--border)] bg-[var(--surface)] p-3">
-          <AiConfigForm
-            idPrefix="panel-ai"
-            settings={settings}
-            onChange={onUpdateSettings}
-            serverStatus={serverStatus}
-            fetchedModels={fetchedModels}
-            fetchingModels={fetchingModels}
-            fetchModelsError={fetchModelsError}
-            onFetchModels={onFetchModels}
-          />
-        </div>
-      )}
 
       {/* Messages */}
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
@@ -432,14 +350,14 @@ export function AiChatPanel({
           <div className="rounded-lg border border-[var(--warn)]/30 bg-[var(--warn-soft)] p-3 text-[12px] text-[var(--warn)]">
             <p className="font-medium">AI key needed</p>
             <p className="mt-1 leading-relaxed">
-              Add an API key below (OpenCode Go, OpenRouter, DeepSeek, Groq, Gemini, Anthropic, or OpenAI), or configure one on the server.
+              Add your provider key in Workspace Settings to start chatting.
             </p>
             <button
               type="button"
-              onClick={() => setConfigOpen(true)}
+              onClick={onOpenAiSettings}
               className="cursor-pointer mt-2 rounded-md bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--fg)] shadow-xs hover:bg-[var(--surface-hover)]"
             >
-              Configure Key &amp; Model
+              Open AI Settings
             </button>
           </div>
         )}

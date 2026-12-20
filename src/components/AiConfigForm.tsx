@@ -31,8 +31,6 @@ const OPENAI_PRESETS: Array<{ label: string; provider: AiSettings['provider']; b
   { label: 'OpenCode Go', provider: 'opencode', baseUrl: 'https://opencode.ai/zen/go/v1' },
 ];
 
-export { formatProviderLabel };
-
 export function AiConfigForm({
   settings,
   onChange,

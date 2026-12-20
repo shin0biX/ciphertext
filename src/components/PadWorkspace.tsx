@@ -34,6 +34,7 @@ import {
   applyAiAction,
   fetchAiModels,
   fetchAiStatus,
+  formatProviderLabel,
   loadAiSettings,
   revertAiAction,
   saveAiSettings,
@@ -74,7 +75,7 @@ import type {
   ThemeMode,
 } from '../lib/types';
 import { AiChatPanel } from './AiChatPanel';
-import { AiConfigForm, formatProviderLabel } from './AiConfigForm';
+import { AiConfigForm } from './AiConfigForm';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { FindInNoteBar } from './FindInNoteBar';
 import { Modal } from './Modal';
@@ -300,7 +301,7 @@ export function PadWorkspace({
 
   // Modals & Menus
   const [menuOpen, setMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<'editor' | 'ai' | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const [setPasswordOpen, setSetPasswordOpen] = useState(false);
@@ -1572,7 +1573,7 @@ export function PadWorkspace({
         shortcut: 'Cmd/Ctrl+J',
         action: () => setAiOpen((v) => !v),
       },
-      { id: 'settings', label: 'Workspace Settings', action: () => setSettingsOpen(true) },
+      { id: 'settings', label: 'Workspace Settings', action: () => setSettingsSection('editor') },
       {
         id: 'shortcuts',
         label: 'Keyboard Shortcuts',
@@ -2019,7 +2020,7 @@ export function PadWorkspace({
                     role="menuitem"
                     onClick={() => {
                       setMenuOpen(false);
-                      setSettingsOpen(true);
+                      setSettingsSection('editor');
                     }}
                     className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
                   >
@@ -2132,7 +2133,7 @@ export function PadWorkspace({
           onDuplicateTab={handleDuplicateTab}
           onDeleteTab={handleDeleteTab}
           onReorderTab={handleReorderTab}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => setSettingsSection('editor')}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onStartResize={startSidebarResize}
@@ -2348,13 +2349,8 @@ export function PadWorkspace({
           tabs={tabs}
           selectionText={aiSelection}
           onClearSelection={() => setAiSelection('')}
-          settings={aiSettings}
-          onUpdateSettings={updateAiSettings}
-          serverStatus={aiServerStatus}
-          fetchedModels={aiModels}
-          fetchingModels={aiFetchingModels}
-          fetchModelsError={aiModelsError}
-          onFetchModels={() => void handleFetchAiModels()}
+          contextScope={aiSettings.contextScope}
+          hasKey={Boolean(aiSettings.apiKey.trim() || aiServerStatus?.serverConfigured)}
           onChangeScope={updateAiScope}
           onSend={(prompt) => void handleSendAiPrompt(prompt)}
           onCancel={() => {
@@ -2365,7 +2361,7 @@ export function PadWorkspace({
           onApplyAction={handleApplyAiAction}
           onRevertAction={handleRevertAiAction}
           onDismissAction={handleDismissAiAction}
-          onOpenAiSettings={() => setSettingsOpen(true)}
+          onOpenAiSettings={() => setSettingsSection('ai')}
           inputRef={aiInputRef}
         />
       </div>
@@ -2406,12 +2402,33 @@ export function PadWorkspace({
 
       {/* Workspace Settings Modal */}
       <Modal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        open={settingsSection !== null}
+        onClose={() => setSettingsSection(null)}
         title="Workspace Settings"
-        description={`Preferences for /${slug} and editor display.`}
       >
-        <div className="space-y-4 text-[13px]">
+        <div
+          role="group"
+          aria-label="Settings sections"
+          className="mb-4 grid grid-cols-2 rounded-md border border-[var(--border)] bg-[var(--sidebar)] p-0.5"
+        >
+          {([['editor', 'Editor'], ['ai', 'AI Assistant']] as const).map(([section, label]) => (
+            <button
+              key={section}
+              type="button"
+              aria-pressed={settingsSection === section}
+              onClick={() => setSettingsSection(section)}
+              className={`cursor-pointer rounded py-1.5 text-[12px] transition-colors ${
+                settingsSection === section
+                  ? 'bg-[var(--surface)] font-medium text-[var(--fg)] shadow-xs'
+                  : 'text-[var(--fg-muted)] hover:text-[var(--fg)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div hidden={settingsSection !== 'editor'} className="space-y-4 text-[13px]">
           <div>
             <span className="block text-[12px] font-medium text-[var(--fg-muted)]">
               Editor typeface
@@ -2483,9 +2500,11 @@ export function PadWorkspace({
             </label>
           )}
 
-          <div className="border-t border-[var(--border)] pt-3">
-            <p className="text-[12px] font-semibold text-[var(--fg)]">AI Assistant</p>
-            <p className="mt-0.5 mb-2.5 text-[11.5px] text-[var(--fg-muted)]">
+        </div>
+
+        {settingsSection === 'ai' && (
+          <div>
+            <p className="mb-2.5 text-[11.5px] text-[var(--fg-muted)]">
               {aiServerStatus?.serverConfigured
                 ? `System/server key ready (${formatProviderLabel(aiServerStatus.defaultProvider)} · ${aiServerStatus.defaultModel}). Enter any API key below to override it.`
                 : 'Enter any OpenAI-compatible, Gemini, Anthropic, or OpenCode API key (stored only in this browser).'}
@@ -2502,7 +2521,7 @@ export function PadWorkspace({
               onFetchModels={() => void handleFetchAiModels()}
             />
           </div>
-        </div>
+        )}
       </Modal>
 
       {/* Keyboard Shortcuts Reference & Config Modal */}
