@@ -59,6 +59,7 @@ import { PasswordInput } from './PasswordInput';
 import { SelectionToolbar } from './SelectionToolbar';
 import { Sidebar } from './Sidebar';
 import { ThemeToggle } from './ThemeToggle';
+import { WorkspacePrint } from './WorkspacePrint';
 
 export interface SessionSecrets {
   salt: string;
@@ -374,7 +375,7 @@ export function PadWorkspace({
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     const menu = menuRef.current?.querySelector<HTMLElement>('[role="menu"]');
     if (!menu) return;
-    const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
+    const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)'));
     if (buttons.length === 0) return;
     const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown') {
@@ -406,6 +407,7 @@ export function PadWorkspace({
     content: activeTab?.content ?? '',
   });
   const [printRequest, setPrintRequest] = useState<typeof previewContent | null>(null);
+  const [workspacePrintTabs, setWorkspacePrintTabs] = useState<NoteTab[] | null>(null);
   useEffect(() => {
     if (mode === 'edit') return;
     const delay = (activeTab?.content.length ?? 0) > 20_000 ? 300 : 150;
@@ -1234,6 +1236,11 @@ export function PadWorkspace({
     setPrintRequest(request);
   }, [activeTab?.id, activeTab?.content, renderer]);
 
+  const finishWorkspacePrint = useCallback((error?: string) => {
+    setWorkspacePrintTabs(null);
+    if (error) showTempNotice(error);
+  }, [showTempNotice]);
+
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -1335,6 +1342,9 @@ export function PadWorkspace({
       : writingFont === 'mono'
         ? 'font-mono'
         : 'font-sans';
+  const proseClassName = `prose-cipher ${
+    writingFont === 'serif' ? 'prose-serif' : writingFont === 'mono' ? 'prose-mono' : ''
+  }`;
 
   return (
     <div
@@ -1343,6 +1353,14 @@ export function PadWorkspace({
       onDragLeave={handleDragLeaveFiles}
       onDrop={handleDropFiles}
     >
+      {workspacePrintTabs && (
+        <WorkspacePrint
+          tabs={workspacePrintTabs}
+          proseClassName={proseClassName}
+          proseStyle={editorStyle}
+          onFinish={finishWorkspacePrint}
+        />
+      )}
       {/* Compact Native Top Toolbar (48px) */}
       <header className="h-12 shrink-0 border-b border-[var(--border)] bg-[var(--toolbar)] px-2.5 sm:px-3.5 pt-safe print:hidden">
         <div className="flex h-full items-center justify-between gap-2">
@@ -1551,7 +1569,7 @@ export function PadWorkspace({
                 <div
                   role="menu"
                   onKeyDown={handleMenuKeyDown}
-                  className="absolute right-0 z-30 mt-1.5 w-56 max-w-[calc(100vw-1rem)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
+                  className="absolute right-0 z-30 mt-1.5 max-h-[calc(100dvh-4rem)] w-56 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
                 >
                   {(mode === 'edit' || mode === 'split') && (
                     <button
@@ -1665,10 +1683,25 @@ export function PadWorkspace({
                       setMenuOpen(false);
                       void handlePrint();
                     }}
-                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)]"
+                    disabled={!!workspacePrintTabs || !!printRequest}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)] disabled:opacity-50"
                   >
                     <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
                     <span>Print / Save as PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setWorkspacePrintTabs(tabs);
+                    }}
+                    disabled={!!workspacePrintTabs || !!printRequest}
+                    className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)] disabled:opacity-50"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    <span>Export Workspace as PDF</span>
                   </button>
 
                   {trash.length > 0 && (
@@ -1921,14 +1954,8 @@ export function PadWorkspace({
                       </p>
                     ) : activeTab.content.trim() ? (
                       <div
-                        className={`prose-cipher ${
-                          writingFont === 'serif'
-                            ? 'prose-serif'
-                            : writingFont === 'mono'
-                              ? 'prose-mono'
-                              : ''
-                        }`}
-                        style={{ fontSize: `${fontSize}px`, lineHeight: 1.7 }}
+                        className={proseClassName}
+                        style={editorStyle}
                         dangerouslySetInnerHTML={{ __html: renderedMarkdown }}
                       />
                     ) : (

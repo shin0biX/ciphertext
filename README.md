@@ -10,6 +10,7 @@ A zero-knowledge, client-side encrypted workspace modeled after ProtectedText, b
 - **Obsidian & KaTeX formatting:** Frontmatter properties, callouts (`> [!note]`), `==highlights==`, clickable `[[wikilinks]]`, `#tags`, task checklists, inline/block LaTeX math (`$...$` / `$$...$$`), contextual selection toolbar, and auto-format on paste.
 - **Mermaid diagrams:** Fenced `mermaid` blocks render locally in Read and Split view and are included in Print / Save as PDF.
 - **LaTeX delimiters:** Inline math also accepts `\(...\)`. Display math also accepts `\[...\]` on its own line or a fenced `math` block.
+- **Workspace PDF export:** Choose **More actions → Export Workspace as PDF** to print every note in sidebar order, with a new page for each note. Choose **Save as PDF** in the browser print dialog.
 
 ## Requirements
 

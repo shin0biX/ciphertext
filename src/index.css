@@ -392,6 +392,15 @@ mark.find-highlight-active {
   background: rgba(250, 204, 21, 0.75);
 }
 
+.workspace-print {
+  position: fixed;
+  inset: 0;
+  width: min(100%, 48rem);
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 @media print {
   html,
   html.dark {
@@ -428,6 +437,46 @@ mark.find-highlight-active {
   .prose-cipher .obsidian-math-block {
     overflow: visible !important;
     white-space: pre-wrap;
+  }
+
+  .workspace-print {
+    position: static;
+    width: auto;
+    overflow: visible;
+    visibility: visible;
+  }
+
+  .workspace-print ~ * {
+    display: none;
+  }
+
+  .workspace-print-note {
+    overflow-wrap: anywhere;
+  }
+
+  .workspace-print-note + .workspace-print-note {
+    break-before: page;
+  }
+
+  .workspace-print-title {
+    margin-bottom: 1rem;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .workspace-print-title,
+  .workspace-print .prose-cipher :is(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid-page;
+  }
+
+  .workspace-print .mermaid-diagram {
+    overflow: visible;
+  }
+
+  .workspace-print .mermaid-diagram > img {
+    max-height: 75vh;
+    object-fit: contain;
   }
 }
 
