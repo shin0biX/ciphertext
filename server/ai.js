@@ -152,11 +152,74 @@ export function readSystemOpenCodeGoKey(
   }
 }
 
-function getEnvProviderKey(provider, env, systemKeyLoader) {
+const DEFAULT_OPENCODE_PASSWORD_FILE = path.join(
+  os.homedir(),
+  '.config',
+  'cipherpad',
+  'opencode-passwords.txt'
+);
+
+export function readOpenCodeAccessPasswords(env = process.env) {
+  const passwords = new Set();
+  const single = typeof env.OPENCODE_ACCESS_PASSWORD === 'string'
+    ? env.OPENCODE_ACCESS_PASSWORD.trim()
+    : '';
+  if (single) passwords.add(single);
+
+  const multi = typeof env.OPENCODE_ACCESS_PASSWORDS === 'string'
+    ? env.OPENCODE_ACCESS_PASSWORDS
+    : '';
+  for (const part of multi.split(/[\r\n,]+/)) {
+    const trimmed = part.trim();
+    if (trimmed) passwords.add(trimmed);
+  }
+
+  const configuredFile = typeof env.OPENCODE_ACCESS_PASSWORD_FILE === 'string'
+    ? env.OPENCODE_ACCESS_PASSWORD_FILE.trim()
+    : '';
+  const passwordFile = configuredFile || (env === process.env ? DEFAULT_OPENCODE_PASSWORD_FILE : '');
+  if (passwordFile && fs.existsSync(passwordFile)) {
+    try {
+      const content = fs.readFileSync(passwordFile, 'utf8');
+      for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#')) continue;
+        passwords.add(line);
+      }
+    } catch {
+      // Ignore unreadable password file; server fails closed when passwords are missing.
+    }
+  }
+  return Array.from(passwords);
+}
+
+export function verifyOpenCodeAccessPassword(submitted, passwords) {
+  if (typeof submitted !== 'string' || !submitted || !Array.isArray(passwords) || passwords.length === 0) {
+    return false;
+  }
+  const candidateHash = crypto.createHash('sha256').update(submitted, 'utf8').digest();
+  let matched = false;
+  for (const password of passwords) {
+    if (typeof password !== 'string' || !password) continue;
+    const expectedHash = crypto.createHash('sha256').update(password, 'utf8').digest();
+    if (crypto.timingSafeEqual(candidateHash, expectedHash)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function isOpenCodePasswordRequired(env, opencodeKey, passwords) {
+  if (!opencodeKey) return false;
+  return passwords.length > 0 || env.NODE_ENV === 'production';
+}
+
+function getEnvProviderKey(provider, env, systemKeyLoader, passwords = []) {
   if (provider === 'opencode') {
     const envKey = (env.OPENCODE_API_KEY || env.OPENCODE_GO_API_KEY || '').trim();
     if (envKey) return envKey;
-    return env.NODE_ENV !== 'production' && typeof systemKeyLoader === 'function'
+    const allowSystemKey = env.NODE_ENV !== 'production' || passwords.length > 0;
+    return allowSystemKey && typeof systemKeyLoader === 'function'
       ? systemKeyLoader()
       : '';
   }
@@ -294,12 +357,16 @@ const VALID_PROVIDERS = new Set(['opencode', 'gemini', 'anthropic', 'openai']);
 
 export function getAiStatus(
   env = process.env,
-  { systemKeyLoader = readSystemOpenCodeGoKey } = {}
+  {
+    systemKeyLoader = readSystemOpenCodeGoKey,
+    passwordLoader = readOpenCodeAccessPasswords,
+  } = {}
 ) {
-  const opencodeKey = getEnvProviderKey('opencode', env, systemKeyLoader);
-  const geminiKey = getEnvProviderKey('gemini', env, systemKeyLoader);
-  const anthropicKey = getEnvProviderKey('anthropic', env, systemKeyLoader);
-  const openaiKey = getEnvProviderKey('openai', env, systemKeyLoader);
+  const passwords = typeof passwordLoader === 'function' ? passwordLoader(env) : [];
+  const opencodeKey = getEnvProviderKey('opencode', env, systemKeyLoader, passwords);
+  const geminiKey = getEnvProviderKey('gemini', env, systemKeyLoader, passwords);
+  const anthropicKey = getEnvProviderKey('anthropic', env, systemKeyLoader, passwords);
+  const openaiKey = getEnvProviderKey('openai', env, systemKeyLoader, passwords);
   const preferred =
     typeof env.AI_PROVIDER === 'string' ? env.AI_PROVIDER.trim().toLowerCase() : '';
 
@@ -313,10 +380,10 @@ export function getAiStatus(
   let defaultProvider = null;
   if (VALID_PROVIDERS.has(preferred) && keyByProvider[preferred]) {
     defaultProvider = preferred;
-  } else if (geminiKey) defaultProvider = 'gemini';
+  } else if (opencodeKey) defaultProvider = 'opencode';
+  else if (geminiKey) defaultProvider = 'gemini';
   else if (anthropicKey) defaultProvider = 'anthropic';
   else if (openaiKey) defaultProvider = 'openai';
-  else if (opencodeKey) defaultProvider = 'opencode';
 
   const defaultModel = defaultProvider ? defaultModelForProvider(defaultProvider, env) : null;
 
@@ -327,6 +394,7 @@ export function getAiStatus(
     availableServerProviders: ['opencode', 'gemini', 'anthropic', 'openai'].filter(
       (p) => Boolean(keyByProvider[p])
     ),
+    opencodePasswordRequired: isOpenCodePasswordRequired(env, opencodeKey, passwords),
   };
 }
 
@@ -350,12 +418,16 @@ function resolveBaseUrl(provider, env) {
 export function resolveProviderConfig(
   rawConfig = {},
   env = process.env,
-  { systemKeyLoader = readSystemOpenCodeGoKey } = {}
+  {
+    systemKeyLoader = readSystemOpenCodeGoKey,
+    passwordLoader = readOpenCodeAccessPasswords,
+  } = {}
 ) {
   const cfg = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
   const userKey = typeof cfg.apiKey === 'string' ? cfg.apiKey.trim() : '';
   const requestedProvider = VALID_PROVIDERS.has(cfg.provider) ? cfg.provider : null;
-  const status = getAiStatus(env, { systemKeyLoader });
+  const passwords = typeof passwordLoader === 'function' ? passwordLoader(env) : [];
+  const status = getAiStatus(env, { systemKeyLoader, passwordLoader });
 
   let provider = requestedProvider;
   if (!provider && userKey) {
@@ -382,7 +454,7 @@ export function resolveProviderConfig(
     throw new AiConfigError(400, 'AI_NOT_CONFIGURED', 'Enter your own API key to use a custom AI endpoint.');
   }
 
-  const apiKey = userKey || getEnvProviderKey(provider, env, systemKeyLoader);
+  const apiKey = userKey || getEnvProviderKey(provider, env, systemKeyLoader, passwords);
   if (!apiKey) {
     const labels = {
       opencode: 'OpenCode Go',
@@ -397,9 +469,62 @@ export function resolveProviderConfig(
     );
   }
 
+  if (provider === 'opencode' && !userKey && isOpenCodePasswordRequired(env, apiKey, passwords)) {
+    assertOpenCodePassword(cfg.accessPassword, passwords);
+  }
+
   const userModel = typeof cfg.model === 'string' ? cfg.model.trim() : '';
   const model = userModel || defaultModelForProvider(provider, env);
   return { provider, apiKey, model, baseUrl, customBase, allowLocal };
+}
+
+function assertOpenCodePassword(submittedPassword, passwords) {
+  if (passwords.length === 0) {
+    throw new AiConfigError(
+      403,
+      'OPENCODE_PASSWORD_REQUIRED',
+      'Server OpenCode Go access is locked until an access password is configured on the server.'
+    );
+  }
+  const password = typeof submittedPassword === 'string' ? submittedPassword.trim() : '';
+  if (!password) {
+    throw new AiConfigError(
+      401,
+      'OPENCODE_PASSWORD_REQUIRED',
+      'Enter the OpenCode Go access password to use the server AI.'
+    );
+  }
+  if (!verifyOpenCodeAccessPassword(password, passwords)) {
+    throw new AiConfigError(
+      401,
+      'OPENCODE_PASSWORD_INVALID',
+      'Incorrect OpenCode Go access password.'
+    );
+  }
+}
+
+export function authorizeOpenCodeAccess(
+  body,
+  {
+    env = process.env,
+    systemKeyLoader = readSystemOpenCodeGoKey,
+    passwordLoader = readOpenCodeAccessPasswords,
+  } = {}
+) {
+  const passwords = typeof passwordLoader === 'function' ? passwordLoader(env) : [];
+  const opencodeKey = getEnvProviderKey('opencode', env, systemKeyLoader, passwords);
+  if (!opencodeKey) {
+    throw new AiConfigError(
+      400,
+      'AI_NOT_CONFIGURED',
+      'OpenCode Go is not configured on the server.'
+    );
+  }
+  if (isOpenCodePasswordRequired(env, opencodeKey, passwords)) {
+    const submitted = body && typeof body === 'object' ? body.password : '';
+    assertOpenCodePassword(submitted, passwords);
+  }
+  return { authorized: true };
 }
 
 export function validateChatPayload(body) {
@@ -812,10 +937,15 @@ async function callOpenAiCompatible({
 
 export async function fetchAiModels(
   body,
-  { env = process.env, fetchImpl = fetch, systemKeyLoader = readSystemOpenCodeGoKey } = {}
+  {
+    env = process.env,
+    fetchImpl = fetch,
+    systemKeyLoader = readSystemOpenCodeGoKey,
+    passwordLoader = readOpenCodeAccessPasswords,
+  } = {}
 ) {
   const rawConfig = body && typeof body === 'object' ? body.providerConfig : {};
-  const config = resolveProviderConfig(rawConfig, env, { systemKeyLoader });
+  const config = resolveProviderConfig(rawConfig, env, { systemKeyLoader, passwordLoader });
   const request = providerFetch(config, fetchImpl);
 
   if (config.provider === 'gemini') {
@@ -908,14 +1038,22 @@ export async function fetchAiModels(
 
 export async function runAiChat(
   body,
-  { env = process.env, fetchImpl = fetch, systemKeyLoader = readSystemOpenCodeGoKey } = {}
+  {
+    env = process.env,
+    fetchImpl = fetch,
+    systemKeyLoader = readSystemOpenCodeGoKey,
+    passwordLoader = readOpenCodeAccessPasswords,
+  } = {}
 ) {
   const validated = validateChatPayload(body);
   if (validated.error) {
     throw new AiConfigError(400, 'VALIDATION_ERROR', validated.error);
   }
 
-  const config = resolveProviderConfig(validated.providerConfig, env, { systemKeyLoader });
+  const config = resolveProviderConfig(validated.providerConfig, env, {
+    systemKeyLoader,
+    passwordLoader,
+  });
   const requestedEffort = validated.providerConfig?.reasoningEffort;
   const effort = requestedEffort === 'auto' || requestedEffort === undefined ? null : requestedEffort;
   if (effort !== null && !aiReasoningEfforts(config).includes(effort)) {

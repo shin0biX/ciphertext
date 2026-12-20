@@ -12,6 +12,7 @@ import type {
 export interface AiSettings {
   provider: 'auto' | AiProvider;
   apiKey: string;
+  accessPassword: string;
   model: string;
   baseUrl: string;
   autoApply: boolean;
@@ -24,6 +25,7 @@ export interface AiServerStatus {
   defaultProvider: AiProvider | null;
   defaultModel: string | null;
   availableServerProviders: AiProvider[];
+  opencodePasswordRequired?: boolean;
 }
 
 export interface AiModelOption {
@@ -50,6 +52,7 @@ const AI_SETTINGS_STORAGE_KEY = 'cipherpad:ai-settings';
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   provider: 'auto',
   apiKey: '',
+  accessPassword: '',
   model: '',
   baseUrl: '',
   autoApply: false,
@@ -93,6 +96,7 @@ export function loadAiSettings(): AiSettings {
     return {
       provider,
       apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
+      accessPassword: typeof p.accessPassword === 'string' ? p.accessPassword : '',
       model: typeof p.model === 'string' ? p.model : '',
       baseUrl: typeof p.baseUrl === 'string' ? p.baseUrl : '',
       autoApply: typeof p.autoApply === 'boolean' ? p.autoApply : false,
@@ -129,10 +133,22 @@ export async function fetchAiStatus(): Promise<AiServerStatus> {
   return requestAiApi<AiServerStatus>('/api/ai/status');
 }
 
+export async function authorizeOpenCodeAccess(password: string): Promise<{ authorized: boolean }> {
+  return requestAiApi<{ authorized: boolean }>('/api/ai/authorize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+}
+
 function buildProviderConfigPayload(settings: AiSettings): Record<string, string> {
   const providerConfig: Record<string, string> = {};
   if (settings.provider !== 'auto') providerConfig.provider = settings.provider;
-  if (settings.apiKey.trim()) providerConfig.apiKey = settings.apiKey.trim();
+  if (settings.apiKey.trim()) {
+    providerConfig.apiKey = settings.apiKey.trim();
+  } else if (settings.accessPassword.trim()) {
+    providerConfig.accessPassword = settings.accessPassword.trim();
+  }
   if (settings.model.trim()) providerConfig.model = settings.model.trim();
   if (
     (settings.provider === 'openai' ||

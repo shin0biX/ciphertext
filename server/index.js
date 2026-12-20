@@ -4,7 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createPadStore, normalizeSlug, StorageError } from './storage.js';
-import { AiConfigError, fetchAiModels, getAiStatus, readSystemOpenCodeGoKey, runAiChat } from './ai.js';
+import {
+  AiConfigError,
+  authorizeOpenCodeAccess,
+  fetchAiModels,
+  getAiStatus,
+  readOpenCodeAccessPasswords,
+  readSystemOpenCodeGoKey,
+  runAiChat,
+} from './ai.js';
 
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -48,6 +56,7 @@ export function createApp({
   aiFetch = fetch,
   aiEnv = process.env,
   aiSystemKeyLoader = readSystemOpenCodeGoKey,
+  aiPasswordLoader = readOpenCodeAccessPasswords,
 } = {}) {
   const app = express();
   const store = createPadStore(dbPath);
@@ -103,6 +112,7 @@ export function createApp({
     app.delete('/api/pads/:slug', writeLimiter);
     app.post('/api/ai/chat', aiLimiter);
     app.post('/api/ai/models', aiLimiter);
+    app.post('/api/ai/authorize', aiLimiter);
   }
 
   app.use(express.json({ limit: '2mb' }));
@@ -112,7 +122,26 @@ export function createApp({
   });
 
   app.get('/api/ai/status', (_req, res) => {
-    res.json(getAiStatus(aiEnv, { systemKeyLoader: aiSystemKeyLoader }));
+    res.json(
+      getAiStatus(aiEnv, {
+        systemKeyLoader: aiSystemKeyLoader,
+        passwordLoader: aiPasswordLoader,
+      })
+    );
+  });
+
+  app.post('/api/ai/authorize', (req, res, next) => {
+    try {
+      return res.json(
+        authorizeOpenCodeAccess(req.body, {
+          env: aiEnv,
+          systemKeyLoader: aiSystemKeyLoader,
+          passwordLoader: aiPasswordLoader,
+        })
+      );
+    } catch (err) {
+      return next(err);
+    }
   });
 
   app.post('/api/ai/models', async (req, res, next) => {
@@ -121,6 +150,7 @@ export function createApp({
         env: aiEnv,
         fetchImpl: aiFetch,
         systemKeyLoader: aiSystemKeyLoader,
+        passwordLoader: aiPasswordLoader,
       });
       return res.json(result);
     } catch (err) {
@@ -134,6 +164,7 @@ export function createApp({
         env: aiEnv,
         fetchImpl: aiFetch,
         systemKeyLoader: aiSystemKeyLoader,
+        passwordLoader: aiPasswordLoader,
       });
       return res.json(result);
     } catch (err) {

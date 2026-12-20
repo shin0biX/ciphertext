@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   applyAiAction,
+  authorizeOpenCodeAccess,
   fetchAiModels,
   fetchAiStatus,
   formatProviderLabel,
@@ -1144,6 +1145,12 @@ export function PadWorkspace({
         setDirty(true);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
+        if (
+          err instanceof ApiError &&
+          (err.code === 'OPENCODE_PASSWORD_REQUIRED' || err.code === 'OPENCODE_PASSWORD_INVALID')
+        ) {
+          setAiSettings((prev) => ({ ...prev, accessPassword: '' }));
+        }
         setAiError(err instanceof Error ? err.message : 'Failed to get AI response.');
       } finally {
         if (aiAbortRef.current === controller) {
@@ -1205,6 +1212,12 @@ export function PadWorkspace({
       }
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
+      if (
+        err instanceof ApiError &&
+        (err.code === 'OPENCODE_PASSWORD_REQUIRED' || err.code === 'OPENCODE_PASSWORD_INVALID')
+      ) {
+        setAiSettings((prev) => ({ ...prev, accessPassword: '' }));
+      }
       setAiModelsError(err instanceof Error ? err.message : 'Failed to fetch models.');
     } finally {
       if (aiModelsAbortRef.current === controller) {
@@ -1213,6 +1226,26 @@ export function PadWorkspace({
       setAiFetchingModels(false);
     }
   }, [aiSettings]);
+
+  const usesServerOpenCode = Boolean(
+    aiServerStatus?.opencodePasswordRequired &&
+      !aiSettings.apiKey.trim() &&
+      (aiSettings.provider === 'opencode' ||
+        (aiSettings.provider === 'auto' && aiServerStatus?.defaultProvider === 'opencode'))
+  );
+  const opencodeLocked = usesServerOpenCode && !aiSettings.accessPassword.trim();
+  const opencodeUnlocked = usesServerOpenCode && Boolean(aiSettings.accessPassword.trim());
+
+  const handleUnlockOpenCode = useCallback(async (password: string) => {
+    await authorizeOpenCodeAccess(password);
+    setAiSettings((prev) => ({ ...prev, accessPassword: password }));
+    setAiError(null);
+    setAiModelsError(null);
+  }, []);
+
+  const handleLockOpenCode = useCallback(() => {
+    setAiSettings((prev) => ({ ...prev, accessPassword: '' }));
+  }, []);
 
   // Global & configurable keyboard shortcuts
   useEffect(() => {
@@ -2604,6 +2637,10 @@ export function PadWorkspace({
           onClearSelection={() => setAiSelection('')}
           contextScope={aiSettings.contextScope}
           hasKey={Boolean(aiSettings.apiKey.trim() || aiServerStatus?.serverConfigured)}
+          opencodeLocked={opencodeLocked}
+          opencodeUnlocked={opencodeUnlocked}
+          onUnlockOpenCode={handleUnlockOpenCode}
+          onLockOpenCode={handleLockOpenCode}
           onChangeScope={updateAiScope}
           onSend={(prompt) => void handleSendAiPrompt(prompt)}
           onCancel={() => {

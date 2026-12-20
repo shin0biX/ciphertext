@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   Bot,
   Check,
   ChevronDown,
   ChevronUp,
   Eraser,
+  Eye,
+  EyeOff,
   FileEdit,
   FilePlus2,
   Loader2,
+  Lock,
   RotateCcw,
   SendHorizontal,
   Sparkles,
@@ -37,6 +40,10 @@ interface AiChatPanelProps {
   onClearSelection: () => void;
   contextScope: AiContextScope;
   hasKey: boolean;
+  opencodeLocked: boolean;
+  opencodeUnlocked: boolean;
+  onUnlockOpenCode: (password: string) => Promise<void>;
+  onLockOpenCode: () => void;
   onChangeScope: (scope: AiContextScope) => void;
   onSend: (prompt: string) => void;
   onCancel: () => void;
@@ -209,6 +216,10 @@ export function AiChatPanel({
   onClearSelection,
   contextScope,
   hasKey,
+  opencodeLocked,
+  opencodeUnlocked,
+  onUnlockOpenCode,
+  onLockOpenCode,
   onChangeScope,
   onSend,
   onCancel,
@@ -221,6 +232,10 @@ export function AiChatPanel({
 }: AiChatPanelProps) {
   const [draft, setDraft] = useState('');
   const [composerHeight, setComposerHeight] = useState(42);
+  const [unlockDraft, setUnlockDraft] = useState('');
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
   const localInputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const effectiveInputRef = inputRef ?? localInputRef;
@@ -240,9 +255,25 @@ export function AiChatPanel({
 
   const submitPrompt = () => {
     const trimmed = draft.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || opencodeLocked) return;
     setDraft('');
     onSend(trimmed);
+  };
+
+  const handleUnlockSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = unlockDraft.trim();
+    if (!trimmed || unlocking) return;
+    setUnlocking(true);
+    setUnlockError(null);
+    try {
+      await onUnlockOpenCode(trimmed);
+      setUnlockDraft('');
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Incorrect OpenCode Go access password.');
+    } finally {
+      setUnlocking(false);
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -304,6 +335,17 @@ export function AiChatPanel({
         </div>
 
         <div className="flex items-center gap-1">
+          {opencodeUnlocked && (
+            <button
+              type="button"
+              onClick={onLockOpenCode}
+              title="Lock OpenCode Go access"
+              aria-label="Lock OpenCode Go access"
+              className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
           {messages.length > 0 && (
             <button
               type="button"
@@ -384,6 +426,69 @@ export function AiChatPanel({
           </div>
         )}
 
+        {hasKey && opencodeLocked && (
+          <form
+            onSubmit={(e) => void handleUnlockSubmit(e)}
+            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-[12px]"
+          >
+            <div className="flex items-center gap-1.5 font-medium text-[var(--fg)]">
+              <Lock className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+              <span>OpenCode Go password required</span>
+            </div>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--fg-muted)]">
+              Enter the access password from the CipherPad owner to use the default OpenCode Go AI.
+            </p>
+            <div className="relative mt-2.5">
+              <input
+                type={showUnlockPassword ? 'text' : 'password'}
+                value={unlockDraft}
+                onChange={(e) => {
+                  setUnlockDraft(e.target.value);
+                  setUnlockError(null);
+                }}
+                placeholder="OpenCode Go access password"
+                aria-label="OpenCode Go access password"
+                autoComplete="off"
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 pr-8 text-[12px] text-[var(--fg)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowUnlockPassword((v) => !v)}
+                aria-label={showUnlockPassword ? 'Hide access password' : 'Show access password'}
+                className="cursor-pointer absolute inset-y-0 right-1 my-auto flex h-6 w-6 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+              >
+                {showUnlockPassword ? (
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {unlockError && (
+              <p role="alert" className="mt-1.5 text-[11.5px] text-[var(--danger)]">
+                {unlockError}
+              </p>
+            )}
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={!unlockDraft.trim() || unlocking}
+                className="cursor-pointer inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1 text-[11.5px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {unlocking && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                <span>Unlock AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+              >
+                Use your own API key
+              </button>
+            </div>
+          </form>
+        )}
+
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center">
             <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]">
@@ -401,7 +506,7 @@ export function AiChatPanel({
                   key={item.label}
                   type="button"
                   onClick={() => onSend(item.prompt)}
-                  disabled={sending}
+                  disabled={sending || opencodeLocked}
                   className="cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] text-[var(--fg)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-50"
                 >
                   {item.label}
@@ -505,10 +610,15 @@ export function AiChatPanel({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
             rows={2}
-            placeholder="Ask anything or tell AI to edit your note..."
+            placeholder={
+              opencodeLocked
+                ? 'Unlock OpenCode Go above to chat...'
+                : 'Ask anything or tell AI to edit your note...'
+            }
             aria-label="Message AI assistant"
+            disabled={opencodeLocked}
             style={{ height: `${composerHeight}px` }}
-            className="min-h-[42px] max-h-[260px] w-full resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 focus:outline-none"
+            className="min-h-[42px] max-h-[260px] w-full resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           />
           {sending ? (
             <button
@@ -524,7 +634,7 @@ export function AiChatPanel({
             <button
               type="button"
               onClick={submitPrompt}
-              disabled={!draft.trim()}
+              disabled={!draft.trim() || opencodeLocked}
               title="Send (Enter)"
               aria-label="Send message"
               className="cursor-pointer inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--surface-hover)] disabled:text-[var(--fg-muted)]"

@@ -6,7 +6,13 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from './index.js';
-import { fetchAiModels, getAiStatus, readSystemOpenCodeGoKey, runAiChat } from './ai.js';
+import {
+  fetchAiModels,
+  getAiStatus,
+  readOpenCodeAccessPasswords,
+  readSystemOpenCodeGoKey,
+  runAiChat,
+} from './ai.js';
 import { normalizeSlug } from './storage.js';
 
 const b64 = (bytes, fill) => Buffer.alloc(bytes, fill).toString('base64');
@@ -307,6 +313,7 @@ describe('CipherPad AI API', () => {
         defaultProvider: 'gemini',
         defaultModel: 'gemini-2.5-flash',
         availableServerProviders: ['gemini'],
+        opencodePasswordRequired: false,
       });
       assert.equal(JSON.stringify(body).includes('secret-gemini'), false);
     } finally {
@@ -844,6 +851,125 @@ describe('CipherPad AI API', () => {
       assert.equal(chatData.provider, 'anthropic');
       assert.equal(chatData.actions[0].type, 'rename_note');
       assert.equal(chatData.actions[0].title, 'Renamed by Claude');
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('defaults to OpenCode Go and requires configured passwords in production', async () => {
+    const pwFile = path.join(tmpDistDir, 'opencode-passwords.txt');
+    fs.writeFileSync(pwFile, '# Alice\nalice-secret-1\n\n# Bob\nbob-secret-2\n', 'utf8');
+
+    const statusBoth = getAiStatus(
+      { GEMINI_API_KEY: 'gem-key', OPENCODE_ACCESS_PASSWORD_FILE: pwFile },
+      { systemKeyLoader: () => 'ocg-key' }
+    );
+    assert.equal(statusBoth.defaultProvider, 'opencode');
+    assert.equal(statusBoth.opencodePasswordRequired, true);
+    assert.deepEqual(readOpenCodeAccessPasswords({ OPENCODE_ACCESS_PASSWORD_FILE: pwFile }), [
+      'alice-secret-1',
+      'bob-secret-2',
+    ]);
+
+    let upstreamCalls = 0;
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {
+        NODE_ENV: 'production',
+        GEMINI_API_KEY: 'gem-key',
+        OPENCODE_ACCESS_PASSWORD_FILE: pwFile,
+      },
+      aiSystemKeyLoader: () => 'ocg-prod-key',
+      aiFetch: async (url, init) => {
+        upstreamCalls++;
+        if (url.endsWith('/models')) {
+          return Response.json({ data: [{ id: 'subq-savant-1.4-free' }] });
+        }
+        assert.equal(init.headers.Authorization, 'Bearer ocg-prod-key');
+        return Response.json({
+          model: 'subq-savant-1.4-free',
+          choices: [{ message: { content: 'Authorized reply.' } }],
+        });
+      },
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const status = await (await fetch(`${base}/api/ai/status`)).json();
+      assert.equal(status.defaultProvider, 'opencode');
+      assert.equal(status.opencodePasswordRequired, true);
+
+      const missingRes = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'Hi' }] }),
+      });
+      assert.equal(missingRes.status, 401);
+      assert.equal((await missingRes.json()).error, 'OPENCODE_PASSWORD_REQUIRED');
+
+      const wrongAuthRes = await fetch(`${base}/api/ai/authorize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'wrong-password' }),
+      });
+      assert.equal(wrongAuthRes.status, 401);
+      assert.equal((await wrongAuthRes.json()).error, 'OPENCODE_PASSWORD_INVALID');
+
+      const wrongChatRes = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Hi' }],
+          providerConfig: { accessPassword: 'wrong-password' },
+        }),
+      });
+      assert.equal(wrongChatRes.status, 401);
+      assert.equal(upstreamCalls, 0);
+
+      const authRes = await fetch(`${base}/api/ai/authorize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'bob-secret-2' }),
+      });
+      assert.equal(authRes.status, 200);
+      assert.deepEqual(await authRes.json(), { authorized: true });
+
+      const modelsRes = await fetch(`${base}/api/ai/models`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerConfig: { accessPassword: 'bob-secret-2' } }),
+      });
+      assert.equal(modelsRes.status, 200);
+
+      const okChatRes = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Hi' }],
+          providerConfig: { accessPassword: 'alice-secret-1' },
+        }),
+      });
+      assert.equal(okChatRes.status, 200);
+      assert.equal((await okChatRes.json()).reply, 'Authorized reply.');
+      assert.equal(upstreamCalls, 2);
+
+      // Fail closed in production if OPENCODE_API_KEY is set without any access passwords.
+      await assert.rejects(
+        runAiChat(
+          { messages: [{ role: 'user', content: 'Hi' }] },
+          {
+            env: { NODE_ENV: 'production', OPENCODE_API_KEY: 'oc-prod-only' },
+            systemKeyLoader: () => '',
+            passwordLoader: () => [],
+            fetchImpl: () => assert.fail('Should fail closed without access passwords'),
+          }
+        ),
+        { statusCode: 403, code: 'OPENCODE_PASSWORD_REQUIRED' }
+      );
     } finally {
       app.locals.store.close();
       await new Promise((resolve) => server.close(resolve));

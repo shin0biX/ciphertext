@@ -43,6 +43,7 @@ export function AiConfigForm({
   idPrefix = 'ai',
 }: AiConfigFormProps) {
   const [showKey, setShowKey] = useState(false);
+  const [showAccessPassword, setShowAccessPassword] = useState(false);
   const [forceCustomModel, setForceCustomModel] = useState(false);
 
   const effectiveProvider = settings.provider !== 'auto'
@@ -50,6 +51,11 @@ export function AiConfigForm({
     : settings.apiKey.trim()
       ? aiProviderForKey(settings.apiKey.trim(), settings.baseUrl.trim())
       : serverStatus?.defaultProvider;
+  const usesServerOpenCodePassword = Boolean(
+    serverStatus?.opencodePasswordRequired &&
+      !settings.apiKey.trim() &&
+      effectiveProvider === 'opencode'
+  );
   const defaultPlaceholder = (effectiveProvider === serverStatus?.defaultProvider && serverStatus?.defaultModel)
     || defaultModelForProvider(effectiveProvider);
   const efforts = aiReasoningEfforts({
@@ -199,6 +205,51 @@ export function AiConfigForm({
         <p role="alert" className="text-[11.5px] text-[var(--danger)]">
           {fetchModelsError}
         </p>
+      )}
+
+      {usesServerOpenCodePassword && (
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={`${idPrefix}-access-password`} className="block text-[11.5px] text-[var(--fg-muted)]">
+              OpenCode Go access password
+            </label>
+            {settings.accessPassword && (
+              <button
+                type="button"
+                onClick={() => onChange((prev) => ({ ...prev, accessPassword: '' }))}
+                className="cursor-pointer text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:underline"
+              >
+                Clear password
+              </button>
+            )}
+          </div>
+          <div className="relative mt-1">
+            <input
+              id={`${idPrefix}-access-password`}
+              type={showAccessPassword ? 'text' : 'password'}
+              value={settings.accessPassword}
+              onChange={(e) => onChange((prev) => ({ ...prev, accessPassword: e.target.value }))}
+              placeholder="Enter password to use server OpenCode Go"
+              autoComplete="off"
+              className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 pr-9 text-[12px] text-[var(--fg)]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowAccessPassword((v) => !v)}
+              aria-label={showAccessPassword ? 'Hide access password' : 'Show access password'}
+              className="cursor-pointer absolute inset-y-0 right-1 my-auto flex h-7 w-7 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+            >
+              {showAccessPassword ? (
+                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] text-[var(--fg-muted)]">
+            Required by the server owner to use OpenCode Go. Leave blank if you enter your own API key below.
+          </p>
+        </div>
       )}
 
       <div>
