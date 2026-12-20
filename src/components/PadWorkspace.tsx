@@ -2407,6 +2407,7 @@ export function PadWorkspace({
 
         <AiChatPanel
           open={aiOpen}
+          theme={theme}
           onClose={() => setAiOpen(false)}
           messages={aiMessages}
           sending={aiSending}

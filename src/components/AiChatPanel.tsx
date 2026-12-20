@@ -15,11 +15,12 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import type { AiChatMessage, AiContextScope, AiNoteAction, NoteTab } from '../lib/types';
+import type { AiChatMessage, AiContextScope, AiNoteAction, NoteTab, ThemeMode } from '../lib/types';
 import AiChatMarkdown from './AiChatMarkdown';
 
 interface AiChatPanelProps {
   open: boolean;
+  theme: ThemeMode;
   onClose: () => void;
   messages: AiChatMessage[];
   sending: boolean;
@@ -187,6 +188,7 @@ function ActionCard({
 
 export function AiChatPanel({
   open,
+  theme,
   onClose,
   messages,
   sending,
@@ -383,7 +385,7 @@ export function AiChatPanel({
               className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`min-w-0 max-w-[92%] break-words rounded-xl px-3 py-2 text-[12.5px] leading-relaxed ${
+                className={`ai-chat-message min-w-0 max-w-[92%] break-words rounded-xl px-3 py-2 text-[12.5px] leading-relaxed ${
                   msg.role === 'user'
                     ? 'bg-[var(--accent)] text-[var(--on-accent)] whitespace-pre-wrap'
                     : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]'
@@ -392,7 +394,7 @@ export function AiChatPanel({
                 {msg.role === 'user' ? (
                   msg.content
                 ) : (
-                  <AiChatMarkdown content={msg.content} />
+                  <AiChatMarkdown content={msg.content} theme={theme} />
                 )}
 
                 {msg.actions?.map((action) => (

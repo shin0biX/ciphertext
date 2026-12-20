@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
 import { Marked, type TokenizerAndRendererExtension } from 'marked';
+import type { ThemeMode } from './types';
 
 const CALLOUT_LABELS: Record<string, string> = {
   note: 'NOTE',
@@ -428,7 +429,10 @@ interface MarkdownPreview {
   renderDiagrams?: () => Promise<string>;
 }
 
-export function prepareMarkdownPreview(markdown: string, { chat = false } = {}): MarkdownPreview {
+export function prepareMarkdownPreview(
+  markdown: string,
+  { chat = false, theme = 'light' }: { chat?: boolean; theme?: ThemeMode } = {},
+): MarkdownPreview {
   const nonce = randomNonce();
   const diagrams: string[] = [];
   const template = parseSafeMarkdown(markdown, { nonce, math: [], diagrams, chat });
@@ -455,11 +459,38 @@ export function prepareMarkdownPreview(markdown: string, { chat = false } = {}):
 
       const blocks = await Promise.all(diagrams.map(async (source, index) => {
         try {
+          const dark = theme === 'dark';
           const { svg, width, height } = await mermaid.render(`cipherpad-${nonce}-${index}`, source, {
-            config: { theme: 'neutral', securityLevel: 'strict' },
+            config: chat ? {
+              theme: 'base',
+              securityLevel: 'strict',
+              themeVariables: {
+                darkMode: dark,
+                primaryColor: dark ? '#293244' : '#eff4fc',
+                primaryTextColor: dark ? '#eef2f9' : '#202d41',
+                primaryBorderColor: dark ? '#5b6e91' : '#9aacc9',
+                mainBkg: dark ? '#293244' : '#eff4fc',
+                nodeBorder: dark ? '#5b6e91' : '#9aacc9',
+                lineColor: dark ? '#a3b2cd' : '#687a95',
+                edgeLabelBackground: dark ? '#232327' : '#f8f8fa',
+              },
+            } : { theme: 'neutral', securityLevel: 'strict' },
           });
           // Render as an image to keep diagram markup and styles outside the note DOM.
-          return `<figure class="mermaid-diagram"><img alt="Mermaid diagram" width="${width}" height="${height}" src="data:image/svg+xml,${encodeURIComponent(svg)}"></figure>`;
+          const image = `<img alt="Mermaid diagram" width="${width}" height="${height}" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
+          if (!chat) return `<figure class="mermaid-diagram">${image}</figure>`;
+          const tall = height > 256 && height > width * 1.4;
+          const diagramId = `cipherpad-chat-diagram-${nonce}-${index}`;
+          const inlineToggle = tall || width > 420
+            ? `<button type="button" data-toggle-diagram aria-controls="${diagramId}" aria-expanded="false">Show full</button>`
+            : '';
+          return `<figure class="chat-diagram-card">
+            <figcaption>
+              <span>Diagram</span>
+              <div>${inlineToggle}<button type="button" data-expand-diagram aria-label="Open diagram viewer">Open viewer</button></div>
+            </figcaption>
+            <div id="${diagramId}" class="chat-diagram-preview${tall ? ' chat-diagram-preview-tall' : ''}">${image}</div>
+          </figure>`;
         } catch {
           return failedDiagram(index, 'Could not render this Mermaid diagram.');
         }

@@ -125,7 +125,8 @@ describe('Mermaid Markdown preview', () => {
     const preview = prepareMarkdownPreview(content, { chat: true });
     const container = document.createElement('div');
     container.innerHTML = await preview.renderDiagrams!();
-    expect(container.querySelectorAll('.mermaid-diagram > img')).toHaveLength(2);
+    expect(container.querySelectorAll('.chat-diagram-card img')).toHaveLength(2);
+    expect(container.querySelectorAll('.chat-diagram-card button[data-expand-diagram]')).toHaveLength(2);
     expect(container.querySelectorAll('.mermaid-error')).toHaveLength(0);
     expect(container.textContent).toContain('And the short version:');
     expect(container.textContent).toContain('DNS finds the destination.');
