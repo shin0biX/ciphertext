@@ -394,7 +394,16 @@ export function AiChatPanel({
                 {msg.role === 'user' ? (
                   msg.content
                 ) : (
-                  <AiChatMarkdown content={msg.content} theme={theme} />
+                  <>
+                    <p
+                      title={msg.model}
+                      className="mb-1.5 truncate text-[10.5px] font-medium text-[var(--fg-muted)]"
+                    >
+                      {msg.model && <span className="sr-only">Answered by </span>}
+                      {msg.model ?? 'Model not recorded'}
+                    </p>
+                    <AiChatMarkdown content={msg.content} theme={theme} />
+                  </>
                 )}
 
                 {msg.actions?.map((action) => (

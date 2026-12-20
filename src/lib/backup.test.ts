@@ -10,6 +10,10 @@ describe('Workspace backup parser', () => {
         { id: 'a', title: 'First', content: 'hello', updatedAt: 100 },
         { id: 'b', title: 'Second', content: '# world', updatedAt: 200 },
       ],
+      aiChat: [
+        { id: 'old', role: 'assistant', content: 'An older reply', createdAt: 90 },
+        { id: 'new', role: 'assistant', content: 'A labeled reply', createdAt: 110, model: 'subq-savant-1.4-free' },
+      ],
     };
     const parsed = parseWorkspaceBackup(JSON.stringify(backup));
     expect(parsed).toEqual(backup);

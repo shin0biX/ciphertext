@@ -47,7 +47,7 @@ import {
 } from '../lib/ai';
 import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
 import { parseWorkspaceBackup } from '../lib/backup';
-import { derivePadSecrets, encryptPadPayload, generateSalt, MAX_AI_CHAT_MESSAGES } from '../lib/crypto';
+import { derivePadSecrets, encryptPadPayload, generateSalt, isValidAiModelId, MAX_AI_CHAT_MESSAGES } from '../lib/crypto';
 import {
   formatNotePreview,
   formatObsidianNote,
@@ -1055,6 +1055,7 @@ export function PadWorkspace({
           role: 'assistant',
           content: result.reply,
           createdAt: Date.now(),
+          ...(isValidAiModelId(result.model) ? { model: result.model } : {}),
           ...(finalActions.length > 0 ? { actions: finalActions } : {}),
         };
 

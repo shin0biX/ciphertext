@@ -119,7 +119,7 @@ describe('AI note action helpers', () => {
     expect(undone.action.status).toBe('reverted');
   });
 
-  it('encrypts and decrypts PadPayload including aiChat history', async () => {
+  it('encrypts and decrypts chat history with and without model labels', async () => {
     const salt = generateSalt();
     const secrets = await derivePadSecrets('strong-passphrase', salt, 10_000);
     const payload: PadPayload = {
@@ -127,12 +127,14 @@ describe('AI note action helpers', () => {
       activeTabId: 't1',
       tabs: initialTabs,
       aiChat: [
+        { id: 'old', role: 'assistant', content: 'An older reply', createdAt: 99 },
         { id: 'm1', role: 'user', content: 'Explain AES-GCM briefly', createdAt: 100 },
         {
           id: 'm2',
           role: 'assistant',
           content: 'AES-GCM provides authenticated encryption.',
           createdAt: 101,
+          model: 'subq-savant-1.4-free',
           actions: [
             {
               id: 'act-1',

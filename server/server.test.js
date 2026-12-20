@@ -391,7 +391,7 @@ describe('CipherPad AI API', () => {
     }), { code: 'AI_NOT_CONFIGURED' });
   });
 
-  it('forwards reasoning effort using the selected provider’s request format', async () => {
+  it('forwards reasoning effort and returns the model reported by each provider', async () => {
     const cases = [
       {
         config: { apiKey: 'oc_fixture', reasoningEffort: 'max' },
@@ -441,6 +441,8 @@ describe('CipherPad AI API', () => {
           const body = JSON.parse(init.body);
           for (const [key, value] of Object.entries(expected)) assert.deepEqual(body[key], value);
           return Response.json({
+            model: 'reported-model',
+            modelVersion: 'gemini-reported-version',
             choices: [{ message: { content: 'Hello' } }],
             candidates: [{ content: { parts: [{ thought: true, text: 'Internal summary' }, { text: 'Hello' }] } }],
             content: [{ type: 'text', text: 'Hello' }],
@@ -448,13 +450,14 @@ describe('CipherPad AI API', () => {
         },
       });
       assert.equal(result.reply, 'Hello');
+      assert.equal(result.model, config.provider === 'gemini' ? 'gemini-reported-version' : 'reported-model');
     }
   });
 
   it('preserves model defaults and rejects unavailable reasoning levels before contacting the provider', async () => {
     const body = { messages: [{ role: 'user', content: 'Hello' }] };
     const options = { env: {}, systemKeyLoader: () => '' };
-    await runAiChat({
+    const result = await runAiChat({
       ...body,
       providerConfig: { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'test-key', reasoningEffort: 'auto' },
     }, {
@@ -464,6 +467,7 @@ describe('CipherPad AI API', () => {
         return Response.json({ choices: [{ message: { content: 'Hello' } }] });
       },
     });
+    assert.equal(result.model, 'gpt-4o-mini');
     await assert.rejects(runAiChat({
       ...body,
       providerConfig: { apiKey: 'oc_fixture', reasoningEffort: 'medium' },

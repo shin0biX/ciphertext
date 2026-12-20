@@ -1,4 +1,4 @@
-import { isValidAiAction, MAX_AI_CHAT_MESSAGES } from './crypto';
+import { isValidAiAction, isValidAiModelId, MAX_AI_CHAT_MESSAGES } from './crypto';
 import type { AiChatMessage, AiNoteAction, NoteTab, PadPayload } from './types';
 
 function makeUniqueId(seen: Set<string>): string {
@@ -37,6 +37,7 @@ function parseAiChatBackup(raw: unknown): AiChatMessage[] | undefined {
       content: m.content.slice(0, 100_000),
       createdAt:
         typeof m.createdAt === 'number' && Number.isFinite(m.createdAt) ? m.createdAt : Date.now(),
+      ...(m.role === 'assistant' && isValidAiModelId(m.model) ? { model: m.model } : {}),
       ...(validActions && validActions.length > 0 ? { actions: validActions } : {}),
     });
   }

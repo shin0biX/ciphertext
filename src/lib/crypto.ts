@@ -174,12 +174,17 @@ function isValidAiChat(raw: unknown): boolean {
     if (msg.role !== 'user' && msg.role !== 'assistant') return false;
     if (typeof msg.content !== 'string' || msg.content.length > MAX_AI_MESSAGE_CHARS) return false;
     if (typeof msg.createdAt !== 'number' || !Number.isFinite(msg.createdAt)) return false;
+    if (msg.model !== undefined && !isValidAiModelId(msg.model)) return false;
     if (msg.actions !== undefined) {
       if (!Array.isArray(msg.actions) || msg.actions.length > 20) return false;
       if (!msg.actions.every(isValidAiAction)) return false;
     }
   }
   return true;
+}
+
+export function isValidAiModelId(model: unknown): model is string {
+  return typeof model === 'string' && model.length <= 256 && model.trim().length > 0;
 }
 
 function isValidPayload(parsed: unknown): parsed is PadPayload {

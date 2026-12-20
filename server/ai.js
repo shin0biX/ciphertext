@@ -609,6 +609,11 @@ function buildOpenAiHeaders(provider, apiKey, baseUrl, sessionId) {
   return headers;
 }
 
+function answeredModel(requested, reported) {
+  const model = typeof reported === 'string' ? reported.trim() : '';
+  return (model || requested).slice(0, 256);
+}
+
 async function callGemini({ apiKey, model, systemPrompt, messages, effort, fetchImpl }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const payload = {
@@ -668,7 +673,7 @@ async function callGemini({ apiKey, model, systemPrompt, messages, effort, fetch
       ? 'Prepared the note update below.'
       : 'I could not generate a reply for that prompt.');
 
-  return { reply, actions, provider: 'gemini', model };
+  return { reply, actions, provider: 'gemini', model: answeredModel(model, data.modelVersion) };
 }
 
 async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, effort, fetchImpl }) {
@@ -724,7 +729,7 @@ async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, e
       ? 'Prepared the note update below.'
       : 'I could not generate a reply for that prompt.');
 
-  return { reply, actions, provider: 'anthropic', model };
+  return { reply, actions, provider: 'anthropic', model: answeredModel(model, data.model) };
 }
 
 async function callOpenAiCompatible({
@@ -802,7 +807,7 @@ async function callOpenAiCompatible({
       ? 'Prepared the note update below.'
       : 'I could not generate a reply for that prompt.');
 
-  return { reply, actions, provider, model };
+  return { reply, actions, provider, model: answeredModel(model, data.model) };
 }
 
 export async function fetchAiModels(

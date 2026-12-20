@@ -58,6 +58,7 @@ export interface AiChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: number;
+  model?: string;
   actions?: AiNoteAction[];
 }
 
