@@ -487,6 +487,8 @@ export function buildSystemPrompt(context) {
     'You also have access to the workspace notes below (when shared) and tools to edit or create notes directly.',
     'When the user asks you to write, rewrite, update, append, fix, organize, rename, or create a note, call the appropriate tool (update_note, create_note, or rename_note) AND include a concise conversational reply explaining what you prepared.',
     'When writing notes or math, preserve CipherPad conventions: clean Markdown, Obsidian callouts (> [!note]), ==highlights==, [[wikilinks]], KaTeX ($...$ / $$...$$), and fenced ```mermaid``` blocks.',
+    'Render content directly in chat. Use $...$ for inline equations and $$...$$ on separate lines for display equations. Put each diagram in its own fenced mermaid block, outside any enclosing Markdown code fence. Prefer a top-down layout for wide diagrams so they fit the chat panel.',
+    'For Notion-style formatting, use Markdown headings, tables, and task lists, Obsidian callouts or plain <aside> blocks, and <details> with a <summary> for toggles. Leave blank lines around Markdown inside a toggle.',
     'Only call note-modification tools when the user asks to change, add, format, or create note content. For normal questions or discussion, just answer conversationally without calling tools.',
   ];
 

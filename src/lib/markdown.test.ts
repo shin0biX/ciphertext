@@ -103,6 +103,34 @@ describe('Mermaid Markdown preview', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('class="mermaid-diagram"');
   });
+
+  it('renders bare flowcharts in chat without swallowing prose or fenced code', async () => {
+    const content = [
+      'Here is the full request lifecycle:',
+      'flowchart TD',
+      '    A["Browser"] --> B["DNS resolver"]',
+      '    B --> C{"Access allowed?"}',
+      '    C -->|yes| D[("Database")]',
+      'And the short version:',
+      'flowchart LR',
+      '    A["DNS<br/>where?"] --> B["Proxy<br/>which service?"]',
+      'DNS finds the destination.',
+      '',
+      '```text',
+      'flowchart LR',
+      '    A --> B',
+      '```',
+    ].join('\n');
+    expect(prepareMarkdownPreview(content).renderDiagrams).toBeUndefined();
+    const preview = prepareMarkdownPreview(content, { chat: true });
+    const container = document.createElement('div');
+    container.innerHTML = await preview.renderDiagrams!();
+    expect(container.querySelectorAll('.mermaid-diagram > img')).toHaveLength(2);
+    expect(container.querySelectorAll('.mermaid-error')).toHaveLength(0);
+    expect(container.textContent).toContain('And the short version:');
+    expect(container.textContent).toContain('DNS finds the destination.');
+    expect(container.querySelector('code.language-text')?.textContent).toContain('flowchart LR');
+  });
 });
 
 describe('Obsidian note formatting and rendering', () => {
@@ -210,6 +238,43 @@ describe('Obsidian note formatting and rendering', () => {
     container.innerHTML = renderSafeMarkdown('Inline $$x^2$$\n\n$$y^2$$');
     expect(container.querySelectorAll('p .katex')).toHaveLength(1);
     expect(container.querySelectorAll('.katex-display')).toHaveLength(1);
+  });
+
+  it('renders Notion callouts and toggles with Markdown inside', () => {
+    const content = [
+      '<aside>',
+      '💡 **Remember** the formula $x^2$.',
+      '</aside>',
+      '',
+      '<details>',
+      '<summary>Checklist</summary>',
+      '',
+      '- [x] First step',
+      '',
+      '</details>',
+    ].join('\n');
+    const container = document.createElement('div');
+    container.innerHTML = prepareMarkdownPreview(content).html;
+    expect(container.querySelector('aside.obsidian-callout strong')?.textContent).toBe('Remember');
+    expect(container.querySelector('aside .katex')).not.toBeNull();
+    expect(container.querySelector('details summary')?.textContent).toBe('Checklist');
+    expect(container.querySelector('details input:checked:disabled')).not.toBeNull();
+  });
+
+  it('renders LaTeX math fences in chat and preserves unsupported LaTeX source', () => {
+    const content = [
+      '```latex',
+      String.raw`\[\frac{1}{2}\]`,
+      '```',
+      '',
+      '```tex',
+      String.raw`\documentclass{article}`,
+      '```',
+    ].join('\n');
+    const container = document.createElement('div');
+    container.innerHTML = prepareMarkdownPreview(content, { chat: true }).html;
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1);
+    expect(container.querySelector('code.language-latex')?.textContent).toContain(String.raw`\documentclass{article}`);
   });
 
   it('strips tables, frontmatter, and Obsidian syntax from sidebar previews', () => {

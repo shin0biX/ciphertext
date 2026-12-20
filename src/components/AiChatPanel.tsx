@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AiChatMessage, AiContextScope, AiNoteAction, NoteTab } from '../lib/types';
+import AiChatMarkdown from './AiChatMarkdown';
 
 interface AiChatPanelProps {
   open: boolean;
@@ -207,21 +208,9 @@ export function AiChatPanel({
   inputRef,
 }: AiChatPanelProps) {
   const [draft, setDraft] = useState('');
-  const [renderMd, setRenderMd] = useState<((md: string) => string) | null>(null);
   const localInputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const effectiveInputRef = inputRef ?? localInputRef;
-
-  useEffect(() => {
-    if (!open || renderMd) return;
-    let cancelled = false;
-    void import('../lib/markdown').then((mod) => {
-      if (!cancelled) setRenderMd(() => mod.renderSafeMarkdown);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, renderMd]);
 
   useEffect(() => {
     if (!open) return;
@@ -260,8 +249,8 @@ export function AiChatPanel({
       prompt: 'Improve the writing and format my current note cleanly with Markdown.',
     },
     {
-      label: 'Add Mermaid diagram',
-      prompt: 'Create a Mermaid flowchart for the topic in my current note and update the note.',
+      label: 'Show a diagram',
+      prompt: 'Show a Mermaid flowchart for the topic in my current note here in the chat.',
     },
     {
       label: 'Ask anything',
@@ -394,7 +383,7 @@ export function AiChatPanel({
               className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[92%] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed ${
+                className={`min-w-0 max-w-[92%] break-words rounded-xl px-3 py-2 text-[12.5px] leading-relaxed ${
                   msg.role === 'user'
                     ? 'bg-[var(--accent)] text-[var(--on-accent)] whitespace-pre-wrap'
                     : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]'
@@ -402,13 +391,8 @@ export function AiChatPanel({
               >
                 {msg.role === 'user' ? (
                   msg.content
-                ) : renderMd ? (
-                  <div
-                    className="prose-cipher text-[12.5px]"
-                    dangerouslySetInnerHTML={{ __html: renderMd(msg.content) }}
-                  />
                 ) : (
-                  <div className="whitespace-pre-wrap">{msg.content}</div>
+                  <AiChatMarkdown content={msg.content} />
                 )}
 
                 {msg.actions?.map((action) => (

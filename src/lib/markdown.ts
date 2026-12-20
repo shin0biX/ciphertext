@@ -102,22 +102,54 @@ function extractFrontmatter(markdown: string): {
 
 interface MarkdownRenderContext {
   nonce: string;
-  math: Array<{ expr: string; displayMode: boolean }>;
+  math: Array<{ expr: string; displayMode: boolean; fallback?: string }>;
   diagrams?: string[];
+  chat?: boolean;
 }
 
 let activeRender: MarkdownRenderContext | null = null;
 
-function pushMathSlot(expr: string, displayMode: boolean): string {
+function pushMathSlot(expr: string, displayMode: boolean, fallback?: string): string {
   if (!activeRender) return escapeHtml(expr);
   const idx = activeRender.math.length;
-  activeRender.math.push({ expr, displayMode });
+  activeRender.math.push({ expr, displayMode, fallback });
   return `KATEXSLOT_${activeRender.nonce}_${idx}_END`;
 }
 
-function renderMathBlock(expr: string): string {
-  return `<div class="obsidian-math-block">${pushMathSlot(expr, true)}</div>\n`;
+function renderMathBlock(expr: string, fallback?: string): string {
+  return `<div class="obsidian-math-block">${pushMathSlot(expr, true, fallback)}</div>\n`;
 }
+
+function renderMermaidBlock(source: string): string | false {
+  if (!activeRender?.diagrams) return false;
+  const idx = activeRender.diagrams.push(source) - 1;
+  return `<div>MERMAIDSLOT_${activeRender.nonce}_${idx}_END</div>\n`;
+}
+
+const flowchartHeader = /^(?: {0,3})(?:flowchart|graph)[ \t]+(?:TD|TB|BT|LR|RL)[ \t]*;?[ \t]*$/m;
+const flowchartStatement = /^(?:%%|(?:subgraph|direction|style|classDef|class|linkStyle)\s|end\s*;?$|[\w-]+\s*(?:\[|\(|\{|>|@|[-.=<]{2,}|~~~))/;
+
+const bareFlowchartExtension: TokenizerAndRendererExtension = {
+  name: 'bareFlowchart',
+  level: 'block',
+  start(src) {
+    return activeRender?.chat ? src.search(flowchartHeader) : -1;
+  },
+  tokenizer(src) {
+    if (!activeRender?.chat) return undefined;
+    const firstNewline = src.indexOf('\n');
+    if (firstNewline === -1 || !flowchartHeader.test(src.slice(0, firstNewline))) return undefined;
+    const lines = src.split('\n');
+    let end = 1;
+    while (end < lines.length && flowchartStatement.test(lines[end].trim())) end++;
+    if (end === 1) return undefined;
+    const source = lines.slice(0, end).join('\n');
+    return { type: 'bareFlowchart', raw: source + (end < lines.length ? '\n' : ''), source };
+  },
+  renderer(token) {
+    return renderMermaidBlock(String(token.source));
+  },
+};
 
 const blockMathExtension: TokenizerAndRendererExtension = {
   name: 'blockMath',
@@ -233,6 +265,26 @@ const obsidianTagExtension: TokenizerAndRendererExtension = {
   },
 };
 
+const notionCalloutExtension: TokenizerAndRendererExtension = {
+  name: 'notionCallout',
+  level: 'block',
+  start(src) {
+    return src.search(/(?<=\n) {0,3}<aside>/i);
+  },
+  tokenizer(src) {
+    const match = src.match(/^ {0,3}<aside>[ \t]*([\s\S]*?)<\/aside>[ \t]*(?:\n|$)/i);
+    if (!match) return undefined;
+    return {
+      type: 'notionCallout',
+      raw: match[0],
+      tokens: this.lexer.blockTokens(match[1].trim(), []),
+    };
+  },
+  renderer(token) {
+    return `<aside class="obsidian-callout" data-tone="info">${this.parser.parse(token.tokens ?? [])}</aside>\n`;
+  },
+};
+
 const obsidianMarked = new Marked({
   breaks: true,
   gfm: true,
@@ -245,14 +297,19 @@ obsidianMarked.use({
     obsidianHighlightExtension,
     obsidianWikiLinkExtension,
     obsidianTagExtension,
+    notionCalloutExtension,
+    bareFlowchartExtension,
   ],
   renderer: {
     code({ lang, text }) {
       const language = lang?.trim().split(/\s+/, 1)[0]?.toLowerCase();
       if (language === 'math' && text.trim()) return renderMathBlock(text.trim());
-      if (!activeRender?.diagrams || language !== 'mermaid') return false;
-      const idx = activeRender.diagrams.push(text) - 1;
-      return `<div>MERMAIDSLOT_${activeRender.nonce}_${idx}_END</div>\n`;
+      if (activeRender?.chat && (language === 'latex' || language === 'tex') && text.trim()) {
+        const expr = text.trim();
+        const wrapped = expr.match(/^\$\$([\s\S]+)\$\$$|^\\\[([\s\S]+)\\\]$|^\\\(([\s\S]+)\\\)$/);
+        return renderMathBlock((wrapped?.[1] ?? wrapped?.[2] ?? wrapped?.[3] ?? expr).trim(), text);
+      }
+      return language === 'mermaid' ? renderMermaidBlock(text) : false;
     },
     link({ href, title, tokens }) {
       const text = this.parser.parseInline(tokens);
@@ -349,12 +406,16 @@ function parseSafeMarkdown(markdown: string, ctx: MarkdownRenderContext): string
   return sanitized.replace(placeholderRegex, (_m, idxStr: string) => {
     const slot = ctx.math[Number(idxStr)];
     if (!slot) return '';
-    return katex.renderToString(slot.expr, {
-      displayMode: slot.displayMode,
-      throwOnError: false,
-      strict: false,
-      trust: false,
-    });
+    try {
+      return katex.renderToString(slot.expr, {
+        displayMode: slot.displayMode,
+        throwOnError: slot.fallback !== undefined,
+        strict: false,
+        trust: false,
+      });
+    } catch {
+      return `<pre><code class="language-latex">${escapeHtml(slot.fallback ?? slot.expr)}</code></pre>`;
+    }
   });
 }
 
@@ -367,10 +428,10 @@ interface MarkdownPreview {
   renderDiagrams?: () => Promise<string>;
 }
 
-export function prepareMarkdownPreview(markdown: string): MarkdownPreview {
+export function prepareMarkdownPreview(markdown: string, { chat = false } = {}): MarkdownPreview {
   const nonce = randomNonce();
   const diagrams: string[] = [];
-  const template = parseSafeMarkdown(markdown, { nonce, math: [], diagrams });
+  const template = parseSafeMarkdown(markdown, { nonce, math: [], diagrams, chat });
   if (diagrams.length === 0) return { html: template };
 
   const placeholder = new RegExp(`MERMAIDSLOT_${nonce}_(\\d+)_END`, 'g');
