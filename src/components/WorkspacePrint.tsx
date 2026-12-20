@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { paginatePreparedNotes } from '../lib/printPagination';
 import type { NoteTab } from '../lib/types';
 
 interface WorkspacePrintProps {
@@ -17,6 +18,10 @@ interface PrintableNote {
 export function WorkspacePrint({ tabs, proseClassName, proseStyle, onFinish }: WorkspacePrintProps) {
   const [notes, setNotes] = useState<PrintableNote[] | null>(null);
   const documentRef = useRef<HTMLDivElement>(null);
+  const proseClassNameRef = useRef(proseClassName);
+  const proseStyleRef = useRef(proseStyle);
+  proseClassNameRef.current = proseClassName;
+  proseStyleRef.current = proseStyle;
 
   useEffect(() => {
     let cancelled = false;
@@ -39,16 +44,38 @@ export function WorkspacePrint({ tabs, proseClassName, proseStyle, onFinish }: W
 
   useEffect(() => {
     const printDocument = documentRef.current;
-    if (!printDocument) return;
+    if (!printDocument || !notes) return;
     let cancelled = false;
     const finish = () => onFinish();
 
     async function print(container: HTMLDivElement) {
-      const diagrams = container.querySelectorAll<HTMLImageElement>('.mermaid-diagram > img');
-      await Promise.allSettled(Array.from(diagrams, (image) => image.decode()));
+      container.innerHTML = '';
+      const staging = document.createElement('div');
+      staging.className = 'workspace-print-staging';
+      for (const note of notes ?? []) {
+        const article = document.createElement('article');
+        article.className = 'workspace-print-note';
+        const title = document.createElement('h1');
+        title.className = 'workspace-print-title';
+        title.textContent = note.title || 'Untitled';
+        const prose = document.createElement('div');
+        prose.className = proseClassNameRef.current;
+        Object.assign(prose.style, proseStyleRef.current);
+        prose.innerHTML = note.html;
+        article.append(title, prose);
+        staging.appendChild(article);
+      }
+      container.appendChild(staging);
+
+      const images = staging.querySelectorAll<HTMLImageElement>('img');
+      await Promise.allSettled(Array.from(images, (image) => image.decode?.() ?? Promise.resolve()));
       // Lay out the offscreen notes so their KaTeX fonts start loading before printing.
-      container.getBoundingClientRect();
+      staging.getBoundingClientRect();
       await document.fonts?.ready;
+      if (cancelled) return;
+
+      paginatePreparedNotes(container, staging);
+      staging.remove();
       if (cancelled) return;
       window.addEventListener('afterprint', finish, { once: true });
       window.print();
@@ -74,16 +101,7 @@ export function WorkspacePrint({ tabs, proseClassName, proseStyle, onFinish }: W
           Cancel
         </button>
       </div>
-      {notes && (
-        <div ref={documentRef} className="workspace-print">
-          {notes.map(({ id, title, html }) => (
-            <article key={id} className="workspace-print-note">
-              <h1 className="workspace-print-title">{title || 'Untitled'}</h1>
-              <div className={proseClassName} style={proseStyle} dangerouslySetInnerHTML={{ __html: html }} />
-            </article>
-          ))}
-        </div>
-      )}
+      {notes && <div ref={documentRef} className="workspace-print" aria-hidden="true" />}
     </>
   );
 }

@@ -54,11 +54,7 @@ describe('Workspace PDF export', () => {
     ));
     await act(async () => { await vi.dynamicImportSettled(); });
 
-    const titles = [...container.querySelectorAll('.workspace-print-title')].map(title => title.textContent);
-    expect(titles).toEqual(['Z <em>first</em>', 'A second', 'Untitled']);
-    expect(container.querySelector('.workspace-print-title em')).toBeNull();
-    expect(container.querySelector('.katex-display')).not.toBeNull();
-    expect(container.querySelector('.mermaid-diagram img')).not.toBeNull();
+    expect(container.querySelector('.workspace-print')).not.toBeNull();
     expect(decode).toHaveBeenCalledTimes(1);
     expect(print).not.toHaveBeenCalled();
 
@@ -67,6 +63,16 @@ describe('Workspace PDF export', () => {
     await act(async () => finishFontLoad());
     expect(print).toHaveBeenCalledTimes(1);
     expect(onFinish).not.toHaveBeenCalled();
+
+    const titles = [...container.querySelectorAll('.workspace-print-title')].map(title => title.textContent);
+    expect(titles).toEqual(['Z <em>first</em>', 'A second', 'Untitled']);
+    expect(container.querySelector('.workspace-print-title em')).toBeNull();
+    expect(container.querySelector('.katex-display')).not.toBeNull();
+    expect(container.querySelector('.mermaid-diagram img')).not.toBeNull();
+    const files = [...container.querySelectorAll('.workspace-print-footer-file')].map((el) => el.textContent);
+    const numbers = [...container.querySelectorAll('.workspace-print-footer-page')].map((el) => el.textContent);
+    expect(files).toEqual(['File 1 · Z <em>first</em>', 'File 2 · A second', 'File 3 · Untitled']);
+    expect(numbers).toEqual(['Page 1 of 1', 'Page 1 of 1', 'Page 1 of 1']);
     act(() => { window.dispatchEvent(new Event('afterprint')); });
     expect(onFinish).toHaveBeenCalledTimes(1);
   });

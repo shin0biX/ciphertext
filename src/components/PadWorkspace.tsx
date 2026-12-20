@@ -560,7 +560,6 @@ export function PadWorkspace({
     tabId: activeTab?.id,
     content: activeTab?.content ?? '',
   });
-  const [printRequest, setPrintRequest] = useState<typeof previewContent | null>(null);
   const [workspacePrintTabs, setWorkspacePrintTabs] = useState<NoteTab[] | null>(null);
   useEffect(() => {
     if (mode === 'edit') return;
@@ -589,10 +588,9 @@ export function PadWorkspace({
     ? previewContent.content
     : activeTab?.content ?? '';
   const previewVisible = mode !== 'edit';
-  const printingNote = printRequest !== null;
   const preview = useMemo(
-    () => previewVisible && renderer ? renderer(previewSource, { theme, print: printingNote }) : null,
-    [previewVisible, renderer, previewSource, theme, printingNote]
+    () => previewVisible && renderer ? renderer(previewSource, { theme, print: false }) : null,
+    [previewVisible, renderer, previewSource, theme]
   );
   const [diagramPreview, setDiagramPreview] = useState<{ preview: typeof preview; html: string } | null>(null);
   useEffect(() => {
@@ -606,33 +604,7 @@ export function PadWorkspace({
     };
   }, [preview]);
 
-  const diagramsReady = !preview?.renderDiagrams || diagramPreview?.preview === preview;
   const renderedMarkdown = diagramPreview?.preview === preview ? diagramPreview.html : preview?.html ?? '';
-
-  useEffect(() => {
-    if (!printRequest) return;
-    if (mode !== 'preview' || printRequest.tabId !== activeTab?.id || printRequest.content !== activeTab?.content) {
-      setPrintRequest(null);
-      return;
-    }
-    if (!preview || !diagramsReady || printRequest.content !== previewSource) return;
-
-    let cancelled = false;
-    const diagrams = previewContainerRef.current?.querySelectorAll<HTMLImageElement>(
-      '.mermaid-diagram > img[src^="data:image/svg+xml,"]'
-    ) ?? [];
-    void Promise.allSettled(Array.from(diagrams, (image) => image.decode())).then(() => {
-      if (cancelled) return;
-      try {
-        window.print();
-      } finally {
-        setPrintRequest(null);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab?.id, activeTab?.content, diagramsReady, mode, preview, previewSource, printRequest]);
 
   // Highlight AI edits and find-in-note matches in the Read preview after each render.
   const visibleAiEdit = aiEditHighlight?.tab === activeTab ? aiEditHighlight : null;
@@ -643,7 +615,7 @@ export function PadWorkspace({
     const prose = proseRef.current;
     if (prose) clearAiEditHighlights(prose);
 
-    if (prose && visibleAiEdit && !printingNote && renderer && (mode === 'preview' || mode === 'split')) {
+    if (prose && visibleAiEdit && renderer && (mode === 'preview' || mode === 'split')) {
       const beforeHtml = visibleAiEdit.beforeText
         ? renderer(visibleAiEdit.beforeText, { theme, print: false }).html
         : '';
@@ -657,7 +629,7 @@ export function PadWorkspace({
     if (findHighlight?.query) {
       highlightMatches(container, findHighlight.query, findHighlight.index);
     }
-  }, [renderedMarkdown, visibleAiEdit, findHighlight, mode, theme, printingNote, renderer]);
+  }, [renderedMarkdown, visibleAiEdit, findHighlight, mode, theme, renderer]);
 
   const stats = useMemo(() => {
     const text = activeTab?.content ?? '';
@@ -1914,20 +1886,10 @@ export function PadWorkspace({
     setImportConfirm(payload);
   };
 
-  const handlePrint = useCallback(async () => {
-    if (!renderer) {
-      try {
-        const mod = await import('../lib/markdown');
-        setRenderer(() => mod.prepareMarkdownPreview);
-      } catch {
-        return;
-      }
-    }
-    const request = { tabId: activeTab?.id, content: activeTab?.content ?? '' };
-    setPreviewContent(request);
-    setMode('preview');
-    setPrintRequest(request);
-  }, [activeTab?.id, activeTab?.content, renderer]);
+  const handlePrint = useCallback(() => {
+    if (!activeTab) return;
+    setWorkspacePrintTabs([activeTab]);
+  }, [activeTab]);
 
   const finishWorkspacePrint = useCallback((error?: string) => {
     setWorkspacePrintTabs(null);
@@ -2442,7 +2404,7 @@ export function PadWorkspace({
                       setMenuOpen(false);
                       void handlePrint();
                     }}
-                    disabled={!!workspacePrintTabs || !!printRequest}
+                    disabled={!!workspacePrintTabs}
                     className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)] disabled:opacity-50"
                   >
                     <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
@@ -2456,7 +2418,7 @@ export function PadWorkspace({
                       setMenuOpen(false);
                       setWorkspacePrintTabs(tabs);
                     }}
-                    disabled={!!workspacePrintTabs || !!printRequest}
+                    disabled={!!workspacePrintTabs}
                     className="cursor-pointer flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)] disabled:opacity-50"
                   >
                     <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
