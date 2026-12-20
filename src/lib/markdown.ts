@@ -115,14 +115,19 @@ function pushMathSlot(expr: string, displayMode: boolean): string {
   return `KATEXSLOT_${activeRender.nonce}_${idx}_END`;
 }
 
+function renderMathBlock(expr: string): string {
+  return `<div class="obsidian-math-block">${pushMathSlot(expr, true)}</div>\n`;
+}
+
 const blockMathExtension: TokenizerAndRendererExtension = {
   name: 'blockMath',
   level: 'block',
   start(src) {
-    return src.indexOf('$$');
+    return src.search(/(?<=\n) {0,3}(?:\$\$|\\\[)/);
   },
   tokenizer(src) {
-    const match = src.match(/^\$\$([\s\S]+?)\$\$(?:[ \t]*(?:\r?\n|$))/);
+    const match = src.match(/^ {0,3}\$\$(?!\$)((?:\\[\s\S]|[^\\$]|\$(?!\$))*)\$\$(?!\$)[ \t]*(?:\r?\n|$)/)
+      ?? src.match(/^ {0,3}\\\[((?:\\(?!\])[\s\S]|[^\\])*)\\\][ \t]*(?:\r?\n|$)/);
     if (!match) return undefined;
     const expr = match[1].trim();
     if (!expr) return undefined;
@@ -133,8 +138,7 @@ const blockMathExtension: TokenizerAndRendererExtension = {
     };
   },
   renderer(token) {
-    const tokenPlaceholder = pushMathSlot(String(token.expr ?? ''), true);
-    return `<div class="obsidian-math-block">${tokenPlaceholder}</div>\n`;
+    return renderMathBlock(String(token.expr ?? ''));
   },
 };
 
@@ -142,31 +146,21 @@ const inlineMathExtension: TokenizerAndRendererExtension = {
   name: 'inlineMath',
   level: 'inline',
   start(src) {
-    return src.indexOf('$');
+    return src.search(/\$|\\\(/);
   },
   tokenizer(src) {
-    // Support inline $$...$$ as well as $...$
-    const doubleMatch = src.match(/^\$\$([^\n]+?)\$\$/);
-    if (doubleMatch && doubleMatch[1].trim()) {
-      return {
-        type: 'inlineMath',
-        raw: doubleMatch[0],
-        expr: doubleMatch[1].trim(),
-        displayMode: false,
-      };
-    }
-
-    const singleMatch = src.match(/^\$(?!\s|\$)((?:\\\$|[^$\n])+?)(?<!\s)\$(?!\d)/);
-    if (!singleMatch || !singleMatch[1].trim()) return undefined;
+    const match = src.match(/^\\\(((?:\\[^)\n]|[^\\\n])*)\\\)/)
+      ?? src.match(/^\$\$([^\n]+?)\$\$/)
+      ?? src.match(/^\$(?!\s|\$)((?:\\[^\n]|[^\\$\n])+?)(?<!\s)\$(?!\d)/);
+    if (!match || !match[1].trim()) return undefined;
     return {
       type: 'inlineMath',
-      raw: singleMatch[0],
-      expr: singleMatch[1].trim(),
-      displayMode: false,
+      raw: match[0],
+      expr: match[1].trim(),
     };
   },
   renderer(token) {
-    return pushMathSlot(String(token.expr ?? ''), Boolean(token.displayMode));
+    return pushMathSlot(String(token.expr ?? ''), false);
   },
 };
 
@@ -254,7 +248,9 @@ obsidianMarked.use({
   ],
   renderer: {
     code({ lang, text }) {
-      if (!activeRender?.diagrams || !/^mermaid(?:\s|$)/i.test(lang?.trim() ?? '')) return false;
+      const language = lang?.trim().split(/\s+/, 1)[0]?.toLowerCase();
+      if (language === 'math' && text.trim()) return renderMathBlock(text.trim());
+      if (!activeRender?.diagrams || language !== 'mermaid') return false;
       const idx = activeRender.diagrams.push(text) - 1;
       return `<div>MERMAIDSLOT_${activeRender.nonce}_${idx}_END</div>\n`;
     },

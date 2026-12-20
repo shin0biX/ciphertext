@@ -163,6 +163,55 @@ describe('Obsidian note formatting and rendering', () => {
     expect(html).toContain('$$not_math$$');
   });
 
+  it('renders standard LaTeX delimiters in the Markdown preview', () => {
+    const note = [
+      String.raw`Inline \(\frac{1}{2}\) math.`,
+      String.raw`\[`,
+      String.raw`\begin{aligned}`,
+      String.raw`x &= y + 1 \\` + '  ',
+      String.raw`y &= 2`,
+      String.raw`\end{aligned}`,
+      String.raw`\]`,
+      '',
+      'After the equation.',
+    ].join('\n');
+
+    expect(looksLikeObsidianOrMarkdown(note)).toBe(true);
+    const formatted = formatObsidianNote(note);
+    expect(formatted).toBe(note);
+
+    const container = document.createElement('div');
+    container.innerHTML = prepareMarkdownPreview(formatted).html;
+    expect(container.querySelectorAll('.katex')).toHaveLength(2);
+    expect(container.querySelectorAll('.obsidian-math-block .katex-display')).toHaveLength(1);
+    expect(container.querySelector('.katex-error')).toBeNull();
+    expect(container.textContent).toContain('After the equation.');
+  });
+
+  it('renders math fences and leaves LaTeX examples in ordinary code untouched', () => {
+    const note = [
+      '```math',
+      String.raw`\sqrt{x^2 + y^2}`,
+      '```',
+      '',
+      '```latex',
+      String.raw`\(\frac{1}{2}\)`,
+      '```',
+    ].join('\n');
+
+    const container = document.createElement('div');
+    container.innerHTML = prepareMarkdownPreview(note).html;
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1);
+    expect(container.querySelector('code.language-latex')?.textContent).toContain(String.raw`\(\frac{1}{2}\)`);
+  });
+
+  it('keeps same-line math inside its paragraph', () => {
+    const container = document.createElement('div');
+    container.innerHTML = renderSafeMarkdown('Inline $$x^2$$\n\n$$y^2$$');
+    expect(container.querySelectorAll('p .katex')).toHaveLength(1);
+    expect(container.querySelectorAll('.katex-display')).toHaveLength(1);
+  });
+
   it('strips tables, frontmatter, and Obsidian syntax from sidebar previews', () => {
     const tableAndObsidian = [
       '---',

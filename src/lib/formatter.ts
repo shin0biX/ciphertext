@@ -109,6 +109,7 @@ export function looksLikeObsidianOrMarkdown(text: string): boolean {
     /\[\[[^\]\n]+\]\]/.test(text) ||
     /\$\$[\s\S]+?\$\$/.test(text) ||
     /\$(?!\s|\$)(?:\\\$|[^$\n])+?(?<!\s)\$(?!\d)/.test(text) ||
+    /(?<!\\)(?:\\\([^\n]+?\\\)|\\\[[\s\S]+?\\\])/.test(text) ||
     /^\s*[-*]\s+\[[ xX]\]/m.test(text) ||
     /^#{1,6}\s+\S/m.test(text) ||
     /```[\s\S]*?```/.test(text)
@@ -141,7 +142,7 @@ export function formatObsidianNote(raw: string): string {
 
   let inFence = false;
   let fenceChar = '';
-  let inMathBlock = false;
+  let mathBlockEnd: '$$' | '\\]' | null = null;
 
   for (; i < lines.length; i++) {
     const line = lines[i];
@@ -149,7 +150,7 @@ export function formatObsidianNote(raw: string): string {
 
     // Track fenced code blocks (``` or ~~~)
     const fenceMatch = trimmedStart.match(/^(`{3,}|~{3,})/);
-    if (fenceMatch && !inMathBlock) {
+    if (fenceMatch && !mathBlockEnd) {
       const marker = fenceMatch[1][0];
       if (!inFence) {
         inFence = true;
@@ -167,14 +168,16 @@ export function formatObsidianNote(raw: string): string {
       continue;
     }
 
-    // Track multi-line $$ ... $$ math blocks verbatim
-    if (trimmedStart.trim() === '$$') {
-      inMathBlock = !inMathBlock;
-      out.push(line.trimEnd());
+    // Preserve the contents of multiline display math.
+    const trimmed = trimmedStart.trimEnd();
+    if (mathBlockEnd) {
+      if (trimmed.endsWith(mathBlockEnd)) mathBlockEnd = null;
+      out.push(line);
       continue;
     }
 
-    if (inMathBlock) {
+    if (trimmed === '$$' || (trimmed.startsWith('\\[') && !trimmed.endsWith('\\]'))) {
+      mathBlockEnd = trimmed === '$$' ? '$$' : '\\]';
       out.push(line);
       continue;
     }
@@ -252,8 +255,8 @@ export function formatNotePreview(content: string): string {
     // Skip Markdown table alignment/separator lines (| --- | :---: | ---: |)
     if (/^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/.test(trimmed)) continue;
 
-    // Skip standalone $$ math block delimiter lines
-    if (trimmed === '$$') continue;
+    // Skip standalone math block delimiter lines.
+    if (trimmed === '$$' || trimmed === '\\[' || trimmed === '\\]') continue;
 
     let line = trimmed;
 
@@ -291,6 +294,7 @@ export function formatNotePreview(content: string): string {
     line = line.replace(/`([^`]+)`/g, '$1');
     line = line.replace(/(?<!\\)\$\$([^$]+)\$\$/g, '$1');
     line = line.replace(/(?<!\\)\$([^$]+)\$/g, '$1');
+    line = line.replace(/(?<!\\)(?:\\\((.+?)\\\)|\\\[(.+?)\\\])/g, '$1$2');
     line = line.replace(/\\text\{([^}]*)\}/g, '$1');
 
     const normalized = line.replace(/\s+/g, ' ').trim();

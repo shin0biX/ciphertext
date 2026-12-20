@@ -9,6 +9,7 @@ A zero-knowledge, client-side encrypted workspace modeled after ProtectedText, b
 - **Multi-note workspace:** Resizable/collapsible sidebar, instant note search, context menus (rename, duplicate, delete with undo), `Cmd/Ctrl+K` command palette, `Cmd/Ctrl+F` find in note, and mobile drawer.
 - **Obsidian & KaTeX formatting:** Frontmatter properties, callouts (`> [!note]`), `==highlights==`, clickable `[[wikilinks]]`, `#tags`, task checklists, inline/block LaTeX math (`$...$` / `$$...$$`), contextual selection toolbar, and auto-format on paste.
 - **Mermaid diagrams:** Fenced `mermaid` blocks render locally in Read and Split view and are included in Print / Save as PDF.
+- **LaTeX delimiters:** Inline math also accepts `\(...\)`. Display math also accepts `\[...\]` on its own line or a fenced `math` block.
 
 ## Requirements
 
