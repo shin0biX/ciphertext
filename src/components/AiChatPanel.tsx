@@ -274,7 +274,7 @@ export function AiChatPanel({
 
   useEffect(() => {
     if (!modelMenuOpen) return;
-    const closeOnOutside = (e: MouseEvent) => {
+    const closeOnOutside = (e: PointerEvent) => {
       if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
         setModelMenuOpen(false);
       }
@@ -282,10 +282,10 @@ export function AiChatPanel({
     const closeOnEsc = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') setModelMenuOpen(false);
     };
-    window.addEventListener('mousedown', closeOnOutside);
+    window.addEventListener('pointerdown', closeOnOutside);
     window.addEventListener('keydown', closeOnEsc);
     return () => {
-      window.removeEventListener('mousedown', closeOnOutside);
+      window.removeEventListener('pointerdown', closeOnOutside);
       window.removeEventListener('keydown', closeOnEsc);
     };
   }, [modelMenuOpen]);
@@ -416,9 +416,16 @@ export function AiChatPanel({
               </button>
               {modelMenuOpen && (
                 <div
+                  aria-hidden="true"
+                  onClick={() => setModelMenuOpen(false)}
+                  className="fixed inset-0 z-30 bg-black/10 md:hidden"
+                />
+              )}
+              {modelMenuOpen && (
+                <div
                   role="menu"
                   aria-label="Quick AI settings"
-                  className="absolute left-0 top-8 z-30 w-72 max-w-[calc(100vw-2rem)] space-y-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 shadow-popover"
+                  className="fixed left-3 right-3 top-[calc(env(safe-area-inset-top)+3.25rem)] z-40 max-h-[calc(100dvh-6rem)] space-y-2.5 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 shadow-popover md:absolute md:top-8 md:right-auto md:left-0 md:z-30 md:max-h-none md:w-72 md:max-w-[calc(100vw-2rem)] md:overflow-visible"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
@@ -456,6 +463,44 @@ export function AiChatPanel({
                         </option>
                       ))}
                     </datalist>
+                    {fetchedModels.length > 0 && (
+                      <div
+                        role="listbox"
+                        aria-label="Available models"
+                        className="mt-1.5 max-h-44 space-y-0.5 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg)] p-1"
+                      >
+                        {fetchedModels.map((m) => {
+                          const selected = currentQuickModel === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => {
+                                onChangeAiSettings((prev) => ({ ...prev, model: m.id }));
+                                setModelMenuOpen(false);
+                              }}
+                              className={`flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-left text-[11.5px] transition-colors ${
+                                selected
+                                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--fg)]'
+                                  : 'text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]'
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1 truncate">{m.id}</span>
+                              {m.free && (
+                                <span className="shrink-0 rounded bg-[var(--ok-soft)] px-1 py-0.5 text-[10px] font-medium text-[var(--ok)]">
+                                  Free
+                                </span>
+                              )}
+                              {selected && (
+                                <Check className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     {fetchedModels.length === 0 && !fetchModelsError && (
                       <p className="mt-1 text-[10.5px] text-[var(--fg-muted)]">
                         Tap Refresh to load the model list, or type a model id.
