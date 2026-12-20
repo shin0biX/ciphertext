@@ -65,7 +65,7 @@ export function SharedNoteView({
         if (cancelled) return;
         setError(
           err instanceof ApiError && err.code === 'SHARE_NOT_FOUND'
-            ? 'This shared note was not found. The link may be wrong or removed.'
+            ? 'This shared note was not found. The link may be wrong, removed, or expired.'
             : err instanceof Error
               ? err.message
               : 'Unable to reach CipherPad server.'

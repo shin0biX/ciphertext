@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { decryptSharedNote, encryptSharedNote, generateShareId, ShareDecryptionError } from './share';
+import {
+  decryptSharedNote,
+  encryptSharedNote,
+  generateShareDeleteToken,
+  generateShareId,
+  ShareDecryptionError,
+} from './share';
 
 describe('Encrypted note shares', () => {
   it('creates direct shares whose key decrypts the note', async () => {
@@ -42,7 +48,10 @@ describe('Encrypted note shares', () => {
     await expect(decryptSharedNote(record, {})).rejects.toBeInstanceOf(ShareDecryptionError);
   });
 
-  it('generates unique share ids', () => {
+  it('generates unique share ids and 256-bit delete tokens', () => {
     expect(generateShareId()).not.toBe(generateShareId());
+    const token = generateShareDeleteToken();
+    expect(token).not.toBe(generateShareDeleteToken());
+    expect(atob(token).length).toBe(32);
   });
 });

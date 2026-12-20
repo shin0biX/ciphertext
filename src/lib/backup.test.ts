@@ -45,12 +45,14 @@ describe('Workspace backup parser', () => {
         })
       )
     ).toBeNull();
-    const manyTabs = Array.from({ length: 501 }, (_, i) => ({
+    const tooManyTabs = Array.from({ length: 201 }, (_, i) => ({
       id: `t${i}`,
       title: 'n',
       content: '',
     }));
-    expect(parseWorkspaceBackup(JSON.stringify({ version: 1, tabs: manyTabs }))).toBeNull();
+    expect(parseWorkspaceBackup(JSON.stringify({ version: 1, tabs: tooManyTabs }))).toBeNull();
+    const longTitle = JSON.stringify({ version: 1, tabs: [{ title: 'x'.repeat(501), content: 'a' }] });
+    expect(parseWorkspaceBackup(longTitle)).toBeNull();
   });
 
   it('fixes duplicate ids, missing fields, and an invalid activeTabId', () => {

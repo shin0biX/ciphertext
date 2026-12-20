@@ -35,6 +35,27 @@ export function safeNoteFilename(title: string, fallback = 'untitled'): string {
   return `${cleaned || fallback}.md`;
 }
 
+/** Sanitizes a folder path for use inside a ZIP file on all operating systems. */
+export function safeFolderPath(folder: string): string {
+  const normalized = normalizeFolder(folder);
+  if (!normalized) return '';
+  const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+  return normalized
+    .split('/')
+    .map((segment) => {
+      let cleaned = segment
+        .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+        .replace(/\s+/g, ' ')
+        .replace(/^[.\- ]+|[.\- ]+$/g, '')
+        .slice(0, 80)
+        .trim();
+      if (!cleaned) cleaned = 'Folder';
+      if (reserved.test(cleaned)) cleaned = `_${cleaned}`;
+      return cleaned;
+    })
+    .join('/');
+}
+
 function uniqueEntryName(name: string, used: Set<string>): string {
   if (!used.has(name)) {
     used.add(name);
@@ -161,7 +182,7 @@ export function buildNotesZip(tabs: NoteTab[]): Uint8Array {
     if (folder) folderUsed.set(folder, used);
     const name = uniqueEntryName(safeNoteFilename(tab.title || 'Untitled'), used);
     entries.push({
-      name: folder ? `${folder}/${name}` : name,
+      name: folder ? `${safeFolderPath(folder)}/${name}` : name,
       data: encoder.encode(tab.content),
     });
   }

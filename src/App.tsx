@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { LandingPage } from './components/LandingPage';
 import { PadWorkspace, type SessionSecrets } from './components/PadWorkspace';
@@ -40,6 +40,8 @@ function getSlugFromLocation(): string | null {
   } catch {
     return '__INVALID__';
   }
+  // A pad URL is one path segment. Do not merge segments like "/s/bad" into a slug.
+  if (decoded.includes('/')) return '__INVALID__';
   const normalized = normalizeClientSlug(decoded);
   return isValidSlug(normalized) ? normalized : '__INVALID__';
 }
@@ -67,6 +69,7 @@ export function App() {
   const [unlockedPayload, setUnlockedPayload] = useState<PadPayload | null>(null);
   const [sessionSecrets, setSessionSecrets] = useState<SessionSecrets | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
+  const loadRequestRef = useRef(0);
 
   // Sync theme class to <html>
   useEffect(() => {
@@ -95,6 +98,7 @@ export function App() {
   }, []);
 
   const loadPad = useCallback(async (slug: string) => {
+    const requestId = ++loadRequestRef.current;
     setLoadingPad(true);
     setLoadError(null);
     setEncryptedRecord(null);
@@ -103,21 +107,25 @@ export function App() {
     setDraftRestored(false);
     try {
       const res = await fetchPad(slug);
+      if (loadRequestRef.current !== requestId) return;
       if (res.exists) {
         setEncryptedRecord(res);
       } else {
         setUnlockedPayload(createDefaultPayload());
       }
     } catch (err) {
+      if (loadRequestRef.current !== requestId) return;
       setLoadError(err instanceof Error ? err.message : 'Unable to reach CipherPad server.');
     } finally {
-      setLoadingPad(false);
+      if (loadRequestRef.current === requestId) setLoadingPad(false);
     }
   }, []);
 
   useEffect(() => {
     if (shareId) return;
     if (!routeSlug || routeSlug === '__INVALID__') {
+      loadRequestRef.current += 1;
+      setLoadingPad(false);
       setEncryptedRecord(null);
       setUnlockedPayload(null);
       setSessionSecrets(null);
@@ -125,7 +133,7 @@ export function App() {
       return;
     }
     void loadPad(routeSlug);
-  }, [routeSlug, loadPad]);
+  }, [routeSlug, loadPad, shareId]);
 
   const navigateTo = useCallback((slug: string | null) => {
     const nextPath = slug ? `/${encodeURIComponent(slug)}` : '/';
@@ -182,7 +190,9 @@ export function App() {
 
   const handleReloadFromServer = useCallback(async (): Promise<'reloaded' | 'locked' | 'not_found'> => {
     if (!routeSlug) return 'not_found';
+    const requestId = loadRequestRef.current;
     const res = await fetchPad(routeSlug);
+    if (loadRequestRef.current !== requestId) return 'locked';
     if (!res.exists) {
       if (encryptedRecord) {
         setEncryptedRecord(null);
@@ -207,6 +217,7 @@ export function App() {
         sessionSecrets.encKey,
         routeSlug
       );
+      if (loadRequestRef.current !== requestId) return 'locked';
       setEncryptedRecord(res);
       setUnlockedPayload(payload);
       setDraftRestored(false);

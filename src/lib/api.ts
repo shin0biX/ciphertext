@@ -75,7 +75,8 @@ export async function createShare(body: {
   salt: string;
   iv: string;
   ciphertext: string;
-}): Promise<{ id: string; createdAt: number }> {
+  deleteToken: string;
+}): Promise<{ id: string; createdAt: number; expiresAt: number }> {
   const res = await fetch('/api/shares', {
     method: 'POST',
     cache: 'no-store',
@@ -87,6 +88,15 @@ export async function createShare(body: {
 
 export async function fetchShare(id: string): Promise<EncryptedShareRecord> {
   const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, { cache: 'no-store' });
+  return parseJson(res);
+}
+
+export async function deleteShare(id: string, deleteToken: string): Promise<{ deleted: boolean }> {
+  const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    cache: 'no-store',
+    headers: { 'X-Share-Delete-Token': deleteToken },
+  });
   return parseJson(res);
 }
 

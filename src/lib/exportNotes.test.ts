@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNotesZip, safeNoteFilename } from './exportNotes';
+import { buildNotesZip, safeFolderPath, safeNoteFilename } from './exportNotes';
 
 function readZipEntries(bytes: Uint8Array): Array<{ name: string; content: string }> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -23,6 +23,19 @@ describe('Markdown export helpers', () => {
     expect(safeNoteFilename('My / Note: "Draft"')).toBe('My - Note- -Draft.md');
     expect(safeNoteFilename('   ')).toBe('untitled.md');
     expect(safeNoteFilename('  ...hidden  ')).toBe('hidden.md');
+  });
+
+  it('sanitizes folder names for ZIP archives', () => {
+    expect(safeFolderPath('Work: 2026?/Sub*Dir')).toBe('Work- 2026/Sub-Dir');
+    expect(safeFolderPath('..')).toBe('');
+    expect(safeFolderPath('CON')).toBe('_CON');
+  });
+
+  it('uses sanitized folder paths inside the zip', () => {
+    const zip = buildNotesZip([
+      { id: '1', title: 'Plan', content: 'x', updatedAt: 1, folder: 'Work: 2026?/Sub*Dir' },
+    ]);
+    expect(readZipEntries(zip)[0].name).toBe('Work- 2026/Sub-Dir/Plan.md');
   });
 
   it('zips every note as Markdown, grouped by folder with unique names', () => {

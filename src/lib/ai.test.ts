@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAiAction, getAiEditRanges, revertAiAction } from './ai';
+import { applyAiAction, getAiEditRanges, loadAiSettings, revertAiAction, saveAiSettings } from './ai';
 import { decryptPadPayload, derivePadSecrets, encryptPadPayload, generateSalt } from './crypto';
 import type { AiNoteAction, NoteTab, PadPayload } from './types';
 
@@ -117,6 +117,82 @@ describe('AI note action helpers', () => {
     expect(undone.tabs).toHaveLength(2);
     expect(undone.activeTabId).toBe('t2');
     expect(undone.action.status).toBe('reverted');
+  });
+
+  it('refuses to undo an AI edit after the note was changed manually', () => {
+    const action: AiNoteAction = {
+      id: 'guard-1',
+      type: 'update_note',
+      mode: 'append',
+      content: 'AI addition',
+      summary: 'Append AI text',
+      status: 'pending',
+    };
+    const applied = applyAiAction(initialTabs, 't1', action);
+    expect(applied.error).toBeUndefined();
+    const editedTabs = applied.tabs.map((tab, i) =>
+      i === 0 ? { ...tab, content: `${tab.content}\n\nManual addition` } : tab
+    );
+    const blocked = revertAiAction(editedTabs, 't1', applied.action);
+    expect(blocked.error).toBeTruthy();
+    expect(blocked.action.status).toBe('applied');
+    expect(blocked.tabs[0].content).toContain('Manual addition');
+  });
+
+  it('refuses to undo creating a note after the created note was edited', () => {
+    const action: AiNoteAction = {
+      id: 'guard-2',
+      type: 'create_note',
+      title: 'New note',
+      content: 'Original',
+      summary: 'Create note',
+      status: 'pending',
+    };
+    const created = applyAiAction(initialTabs, 't1', action);
+    const editedTabs = created.tabs.map((tab, i) =>
+      i === 0 ? { ...tab, content: 'Edited by user' } : tab
+    );
+    const blocked = revertAiAction(editedTabs, created.activeTabId, created.action);
+    expect(blocked.error).toBeTruthy();
+    expect(blocked.tabs).toHaveLength(3);
+    expect(blocked.action.status).toBe('applied');
+  });
+
+  it('rejects AI note actions that would exceed workspace limits', () => {
+    const action: AiNoteAction = {
+      id: 'too-long',
+      type: 'create_note',
+      title: 'Big',
+      content: 'a'.repeat(1_000_001),
+      summary: 'Huge note',
+      status: 'pending',
+    };
+    const result = applyAiAction(initialTabs, 't1', action);
+    expect(result.error).toContain('too large');
+    expect(result.tabs).toEqual(initialTabs);
+  });
+
+  it('never persists AI API keys or access passwords to localStorage', () => {
+    window.localStorage.clear();
+    saveAiSettings({
+      provider: 'openai',
+      apiKey: 'sk-secret-key',
+      accessPassword: 'secret-access',
+      model: 'gpt-test',
+      baseUrl: '',
+      autoApply: true,
+      contextScope: 'active',
+      reasoningEffort: 'auto',
+    });
+    const stored = window.localStorage.getItem('cipherpad:ai-settings') ?? '';
+    expect(stored).toContain('gpt-test');
+    expect(stored).not.toContain('sk-secret-key');
+    expect(stored).not.toContain('secret-access');
+    const loaded = loadAiSettings();
+    expect(loaded.apiKey).toBe('');
+    expect(loaded.accessPassword).toBe('');
+    expect(loaded.model).toBe('gpt-test');
+    window.localStorage.clear();
   });
 
   it('encrypts and decrypts chat history with and without model labels', async () => {

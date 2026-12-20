@@ -1,6 +1,7 @@
 import { diffWordsWithSpace } from 'diff';
 import { AI_REASONING_EFFORTS, type ReasoningEffort } from './ai-reasoning.mjs';
 import { ApiError } from './api';
+import { MAX_CONTENT_LENGTH, MAX_TABS, MAX_TITLE_LENGTH } from './crypto';
 import type {
   AiChatMessage,
   AiContextScope,
@@ -26,6 +27,7 @@ export interface AiServerStatus {
   defaultModel: string | null;
   availableServerProviders: AiProvider[];
   opencodePasswordRequired?: boolean;
+  serverAccessPasswordRequired?: boolean;
 }
 
 export interface AiModelOption {
@@ -93,10 +95,11 @@ export function loadAiSettings(): AiSettings {
       p.contextScope === 'active' || p.contextScope === 'all' || p.contextScope === 'none'
         ? p.contextScope
         : DEFAULT_AI_SETTINGS.contextScope;
+    // Secrets are never loaded from storage; they live only in memory for this tab.
     return {
       provider,
-      apiKey: typeof p.apiKey === 'string' ? p.apiKey : '',
-      accessPassword: typeof p.accessPassword === 'string' ? p.accessPassword : '',
+      apiKey: '',
+      accessPassword: '',
       model: typeof p.model === 'string' ? p.model : '',
       baseUrl: typeof p.baseUrl === 'string' ? p.baseUrl : '',
       autoApply: typeof p.autoApply === 'boolean' ? p.autoApply : false,
@@ -110,7 +113,18 @@ export function loadAiSettings(): AiSettings {
 
 export function saveAiSettings(settings: AiSettings): void {
   try {
-    window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    // Persist only non-secret preferences. API keys and access passwords stay in memory.
+    const safeSettings: AiSettings = {
+      provider: settings.provider,
+      apiKey: '',
+      accessPassword: '',
+      model: settings.model,
+      baseUrl: settings.baseUrl,
+      autoApply: settings.autoApply,
+      contextScope: settings.contextScope,
+      reasoningEffort: settings.reasoningEffort,
+    };
+    window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(safeSettings));
   } catch {
     // Ignore storage errors (e.g. private browsing).
   }
@@ -290,6 +304,32 @@ export function getAiEditRanges(before: string, after: string, action?: AiNoteAc
   return ranges;
 }
 
+function computeUpdatedContent(
+  currentContent: string,
+  action: Extract<AiNoteAction, { type: 'update_note' }>
+): { ok: true; content: string } | { ok: false; error: string } {
+  const patchText = action.content ?? '';
+  if (action.mode === 'replace') return { ok: true, content: patchText };
+  if (action.mode === 'append') {
+    return {
+      ok: true,
+      content: currentContent.trimEnd() ? `${currentContent.trimEnd()}\n\n${patchText}` : patchText,
+    };
+  }
+  if (action.mode === 'prepend') {
+    return {
+      ok: true,
+      content: currentContent.trimStart() ? `${patchText}\n\n${currentContent.trimStart()}` : patchText,
+    };
+  }
+  const find = action.findText ?? '';
+  const replace = action.replaceText ?? '';
+  if (!find || !currentContent.includes(find)) {
+    return { ok: false, error: 'Could not find the target snippet in the note.' };
+  }
+  return { ok: true, content: currentContent.replace(find, () => replace) };
+}
+
 export function applyAiAction(
   tabs: NoteTab[],
   activeTabId: string,
@@ -298,6 +338,25 @@ export function applyAiAction(
   const now = Date.now();
 
   if (action.type === 'create_note') {
+    if (tabs.length >= MAX_TABS) {
+      return {
+        tabs,
+        activeTabId,
+        action,
+        error: `The workspace already has ${MAX_TABS} notes. Delete a note before creating another.`,
+      };
+    }
+    if (action.title.length > MAX_TITLE_LENGTH) {
+      return { tabs, activeTabId, action, error: `Note titles are limited to ${MAX_TITLE_LENGTH} characters.` };
+    }
+    if (action.content.length > MAX_CONTENT_LENGTH) {
+      return {
+        tabs,
+        activeTabId,
+        action,
+        error: 'The new note is too large to save (max 1,000,000 characters).',
+      };
+    }
     const newId = makeNoteId();
     const newTab: NoteTab = {
       id: newId,
@@ -329,6 +388,9 @@ export function applyAiAction(
   }
 
   if (action.type === 'rename_note') {
+    if (action.title.length > MAX_TITLE_LENGTH) {
+      return { tabs, activeTabId, action, error: `Note titles are limited to ${MAX_TITLE_LENGTH} characters.` };
+    }
     const updatedTabs = tabs.map((t) =>
       t.id === target.id ? { ...t, title: action.title, updatedAt: now } : t
     );
@@ -344,33 +406,23 @@ export function applyAiAction(
   }
 
   // update_note
-  let nextContent = target.content;
-  const patchText = action.content ?? '';
-  if (action.mode === 'replace') {
-    nextContent = patchText;
-  } else if (action.mode === 'append') {
-    nextContent = target.content.trimEnd()
-      ? `${target.content.trimEnd()}\n\n${patchText}`
-      : patchText;
-  } else if (action.mode === 'prepend') {
-    nextContent = target.content.trimStart()
-      ? `${patchText}\n\n${target.content.trimStart()}`
-      : patchText;
-  } else if (action.mode === 'replace_text') {
-    const find = action.findText ?? '';
-    const replace = action.replaceText ?? '';
-    if (!find || !target.content.includes(find)) {
-      return {
-        tabs,
-        activeTabId,
-        action,
-        error: 'Could not find the target snippet in the note.',
-      };
-    }
-    nextContent = target.content.replace(find, () => replace);
+  const patch = computeUpdatedContent(target.content, action);
+  if (!patch.ok) {
+    return { tabs, activeTabId, action, error: patch.error };
   }
-
+  const nextContent = patch.content;
   const nextTitle = typeof action.title === 'string' && action.title.trim() ? action.title : target.title;
+  if (nextTitle.length > MAX_TITLE_LENGTH) {
+    return { tabs, activeTabId, action, error: `Note titles are limited to ${MAX_TITLE_LENGTH} characters.` };
+  }
+  if (nextContent.length > MAX_CONTENT_LENGTH) {
+    return {
+      tabs,
+      activeTabId,
+      action,
+      error: 'This edit would make the note too large to save (max 1,000,000 characters).',
+    };
+  }
   const updatedTabs = tabs.map((t) =>
     t.id === target.id
       ? { ...t, title: nextTitle, content: nextContent, updatedAt: now }
@@ -401,11 +453,20 @@ export function revertAiAction(
 
   if (action.type === 'create_note') {
     const createdId = action.createdTabId;
-    if (!createdId || !tabs.some((t) => t.id === createdId)) {
+    const created = createdId ? tabs.find((t) => t.id === createdId) : undefined;
+    if (!createdId || !created) {
       return {
         tabs,
         activeTabId,
         action: { ...action, status: 'reverted' },
+      };
+    }
+    if (created.title !== action.title || created.content !== action.content) {
+      return {
+        tabs,
+        activeTabId,
+        action,
+        error: 'This note changed after the AI created it. Undo was skipped to keep your newer changes.',
       };
     }
     const remaining = tabs.filter((t) => t.id !== createdId);
@@ -438,12 +499,21 @@ export function revertAiAction(
         error: 'No undo snapshot saved for this edit.',
       };
     }
-    if (!tabs.some((t) => t.id === snap.tabId)) {
+    const current = tabs.find((t) => t.id === snap.tabId);
+    if (!current) {
       return {
         tabs,
         activeTabId,
         action,
         error: 'Target note no longer exists.',
+      };
+    }
+    if (current.title !== action.title) {
+      return {
+        tabs,
+        activeTabId,
+        action,
+        error: 'This note was renamed after the AI edit. Undo was skipped to keep your newer changes.',
       };
     }
     return {
@@ -462,12 +532,24 @@ export function revertAiAction(
       error: 'No undo snapshot saved for this edit.',
     };
   }
-  if (!tabs.some((t) => t.id === snap.tabId)) {
+  const current = tabs.find((t) => t.id === snap.tabId);
+  if (!current) {
     return {
       tabs,
       activeTabId,
       action,
       error: 'Target note no longer exists.',
+    };
+  }
+  const expected = computeUpdatedContent(snap.content, action);
+  const expectedTitle =
+    typeof action.title === 'string' && action.title.trim() ? action.title : snap.title;
+  if (!expected.ok || current.content !== expected.content || current.title !== expectedTitle) {
+    return {
+      tabs,
+      activeTabId,
+      action,
+      error: 'This note changed after the AI edit. Undo was skipped to keep your newer changes.',
     };
   }
 

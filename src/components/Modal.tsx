@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -20,6 +20,8 @@ export function Modal({
 }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const titleId = useId();
+  const descriptionId = useId();
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -62,8 +64,8 @@ export function Modal({
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby="modal-title"
-      aria-describedby={description ? 'modal-desc' : undefined}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       onClick={(e) => {
         if (e.target === dialogRef.current) {
           onClose();
@@ -73,11 +75,11 @@ export function Modal({
     >
       <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] px-5 py-3.5">
         <div>
-          <h2 id="modal-title" className="text-[15px] font-medium tracking-tight">
+          <h2 id={titleId} className="text-[15px] font-medium tracking-tight">
             {title}
           </h2>
           {description && (
-            <p id="modal-desc" className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
+            <p id={descriptionId} className="mt-0.5 text-[13px] text-[var(--fg-muted)]">
               {description}
             </p>
           )}

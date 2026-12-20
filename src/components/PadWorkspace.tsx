@@ -48,7 +48,19 @@ import {
 } from '../lib/ai';
 import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
 import { parseWorkspaceBackup } from '../lib/backup';
-import { derivePadSecrets, encryptPadPayload, generateSalt, isValidAiModelId, MAX_AI_CHAT_MESSAGES, MAX_TABS } from '../lib/crypto';
+import {
+  derivePadSecrets,
+  encryptPadPayload,
+  generateSalt,
+  isValidAiAction,
+  isValidAiModelId,
+  MAX_AI_ACTIONS,
+  MAX_AI_CHAT_MESSAGES,
+  MAX_AI_MESSAGE_CHARS,
+  MAX_AI_REQUEST_CHARS,
+  MAX_TABS,
+  validatePadPayloadForSave,
+} from '../lib/crypto';
 import { buildNotesZip } from '../lib/exportNotes';
 import { normalizeFolder } from '../lib/folders';
 import {
@@ -343,8 +355,10 @@ export function PadWorkspace({
   const aiInputRef = useRef<HTMLTextAreaElement>(null);
   const tabsRef = useRef(tabs);
   const activeTabIdRef = useRef(activeTabId);
+  const aiMessagesRef = useRef(aiMessages);
   tabsRef.current = tabs;
   activeTabIdRef.current = activeTabId;
+  aiMessagesRef.current = aiMessages;
 
   // Modals & Menus
   const [menuOpen, setMenuOpen] = useState(false);
@@ -798,6 +812,11 @@ export function PadWorkspace({
       setSaveError(null);
       try {
         const payload = buildPayload();
+        const validationError = validatePadPayloadForSave(payload);
+        if (validationError) {
+          setSaveError(validationError);
+          return;
+        }
         const { iv, ciphertext } = await encryptPadPayload(payload, sessionSecrets.encKey, slug);
         const res = await updatePad(slug, {
           salt: sessionSecrets.salt,
@@ -808,10 +827,18 @@ export function PadWorkspace({
         });
         setVersion(res.version);
         setLastUpdatedAt(res.updatedAt);
-        setDirty(false);
+        const latestPayload: PadPayload = {
+          version: 1,
+          activeTabId: activeTabIdRef.current,
+          tabs: tabsRef.current,
+          ...(aiMessagesRef.current.length > 0 ? { aiChat: aiMessagesRef.current } : {}),
+        };
+        if (JSON.stringify(latestPayload) === JSON.stringify(payload)) {
+          setDirty(false);
+          void clearDraft(slug);
+        }
         setJustSaved(true);
         scheduleTimeout(() => setJustSaved(false), 1800);
-        void clearDraft(slug);
         onUpdatedPad(res.version, res.updatedAt);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
@@ -832,6 +859,7 @@ export function PadWorkspace({
     if (!sessionSecrets) return;
     try {
       const payload = buildPayload();
+      if (validatePadPayloadForSave(payload)) return;
       const { iv, ciphertext } = await encryptPadPayload(payload, sessionSecrets.encKey, slug);
       await saveDraft({ slug, salt: sessionSecrets.salt, iv, ciphertext, updatedAt: Date.now() });
     } catch {
@@ -839,15 +867,32 @@ export function PadWorkspace({
     }
   }, [buildPayload, sessionSecrets, slug]);
 
-  // Keep an encrypted draft in IndexedDB while changes cannot be saved right away.
+  // Keep an encrypted draft in IndexedDB whenever edits are unsaved, so closing
+  // the tab before the auto-save debounce does not lose work.
   useEffect(() => {
     if (!sessionSecrets || !dirty) return;
-    if (autoSave && isOnline && !saveError) return;
     const timer = window.setTimeout(() => {
       void saveCurrentDraft();
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [autoSave, dirty, isOnline, saveCurrentDraft, saveError, sessionSecrets]);
+  }, [dirty, saveCurrentDraft, sessionSecrets]);
+
+  // Best-effort flush when the tab is hidden or closed before the debounce fires.
+  useEffect(() => {
+    if (!sessionSecrets || !dirty) return;
+    const flush = () => {
+      void saveCurrentDraft();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [dirty, saveCurrentDraft, sessionSecrets]);
 
   const lockNow = useCallback(async () => {
     if (dirty && sessionSecrets) {
@@ -904,6 +949,10 @@ export function PadWorkspace({
   }, [dirty, performReload]);
 
   const handleAddTab = useCallback((folder?: string) => {
+    if (tabs.length >= MAX_TABS) {
+      showTempNotice(`Note limit is ${MAX_TABS}`);
+      return;
+    }
     const nextIndex = tabs.length + 1;
     const normalized = normalizeFolder(folder);
     const newTab: NoteTab = {
@@ -917,7 +966,7 @@ export function PadWorkspace({
     setActiveTabId(newTab.id);
     setDirty(true);
     window.requestAnimationFrame(() => editorRef.current?.focus());
-  }, [tabs.length]);
+  }, [showTempNotice, tabs.length]);
 
   const handleMoveTabToFolder = useCallback((tabId: string, folder: string) => {
     const normalized = normalizeFolder(folder);
@@ -945,6 +994,10 @@ export function PadWorkspace({
     (tabId: string) => {
       const source = tabs.find((t) => t.id === tabId);
       if (!source) return;
+      if (tabs.length >= MAX_TABS) {
+        showTempNotice(`Note limit is ${MAX_TABS}`);
+        return;
+      }
       const dup: NoteTab = {
         id: createTabId(),
         title: `${source.title} (Copy)`,
@@ -957,7 +1010,7 @@ export function PadWorkspace({
       setActiveTabId(dup.id);
       setDirty(true);
     },
-    [tabs]
+    [showTempNotice, tabs]
   );
 
   const exportNoteTab = useCallback(
@@ -1180,6 +1233,12 @@ export function PadWorkspace({
     async (prompt: string) => {
       const trimmed = prompt.trim();
       if (!trimmed || aiSending) return;
+      if (trimmed.length > MAX_AI_REQUEST_CHARS) {
+        setAiError(
+          `Message is too long (max ${MAX_AI_REQUEST_CHARS.toLocaleString('en-US')} characters).`
+        );
+        return;
+      }
 
       const userMsg: AiChatMessage = {
         id: createTabId(),
@@ -1211,7 +1270,15 @@ export function PadWorkspace({
           signal: controller.signal,
         });
 
-        let finalActions = result.actions ?? [];
+        const rawActions = Array.isArray(result.actions) ? result.actions : [];
+        let finalActions = rawActions
+          .filter(isValidAiAction)
+          .slice(0, MAX_AI_ACTIONS) as AiNoteAction[];
+        const rawReply = typeof result.reply === 'string' ? result.reply : '';
+        const safeReply =
+          rawReply.length > MAX_AI_MESSAGE_CHARS
+            ? `${rawReply.slice(0, MAX_AI_MESSAGE_CHARS - 24)}\n\n…(reply shortened)`
+            : rawReply;
         if (aiSettings.autoApply && finalActions.length > 0) {
           const originalTabs = tabsRef.current;
           let nextTabs = originalTabs;
@@ -1240,7 +1307,7 @@ export function PadWorkspace({
         const assistantMsg: AiChatMessage = {
           id: createTabId(),
           role: 'assistant',
-          content: result.reply,
+          content: safeReply,
           createdAt: Date.now(),
           ...(isValidAiModelId(result.model) ? { model: result.model } : {}),
           ...(finalActions.length > 0 ? { actions: finalActions } : {}),
@@ -1332,14 +1399,19 @@ export function PadWorkspace({
     }
   }, [aiSettings]);
 
-  const usesServerOpenCode = Boolean(
-    aiServerStatus?.opencodePasswordRequired &&
-      !aiSettings.apiKey.trim() &&
-      (aiSettings.provider === 'opencode' ||
-        (aiSettings.provider === 'auto' && aiServerStatus?.defaultProvider === 'opencode'))
+  const selectedServerProvider =
+    aiSettings.provider === 'auto' ? aiServerStatus?.defaultProvider : aiSettings.provider;
+  const serverPasswordGated = Boolean(
+    aiServerStatus?.serverAccessPasswordRequired ?? aiServerStatus?.opencodePasswordRequired
   );
-  const opencodeLocked = usesServerOpenCode && !aiSettings.accessPassword.trim();
-  const opencodeUnlocked = usesServerOpenCode && Boolean(aiSettings.accessPassword.trim());
+  const usesServerKey = Boolean(
+    !aiSettings.apiKey.trim() &&
+      selectedServerProvider &&
+      aiServerStatus?.availableServerProviders?.includes(selectedServerProvider)
+  );
+  const opencodeLocked = usesServerKey && serverPasswordGated && !aiSettings.accessPassword.trim();
+  const opencodeUnlocked =
+    usesServerKey && serverPasswordGated && Boolean(aiSettings.accessPassword.trim());
 
   const handleUnlockOpenCode = useCallback(async (password: string) => {
     await authorizeOpenCodeAccess(password);
@@ -1726,6 +1798,11 @@ export function PadWorkspace({
       const salt = generateSalt();
       const secrets = await derivePadSecrets(newPadPassword, salt);
       const payload = buildPayload();
+      const validationError = validatePadPayloadForSave(payload);
+      if (validationError) {
+        setSetPasswordError(validationError);
+        return;
+      }
       const { iv, ciphertext } = await encryptPadPayload(payload, secrets.encKey, slug);
       const res = await createPad(slug, {
         salt,
@@ -1767,6 +1844,11 @@ export function PadWorkspace({
       const newSalt = generateSalt();
       const newSecrets = await derivePadSecrets(nextPassword, newSalt);
       const payload = buildPayload();
+      const validationError = validatePadPayloadForSave(payload);
+      if (validationError) {
+        setChangePwError(validationError);
+        return;
+      }
       const { iv, ciphertext } = await encryptPadPayload(payload, newSecrets.encKey, slug);
 
       const res = await updatePad(slug, {

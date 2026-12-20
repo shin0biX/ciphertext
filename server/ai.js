@@ -24,6 +24,9 @@ const MAX_CONTEXT_CHARS = 180_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 const REASONING_TIMEOUT_MS = 100_000;
 const MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_ACTION_COUNT = 20;
+const MAX_ACTION_CONTENT_CHARS = 1_000_000;
+const MAX_REPLY_CHARS = 100_000;
 
 export class AiConfigError extends Error {
   constructor(statusCode, code, message) {
@@ -209,8 +212,8 @@ export function verifyOpenCodeAccessPassword(submitted, passwords) {
   return matched;
 }
 
-function isOpenCodePasswordRequired(env, opencodeKey, passwords) {
-  if (!opencodeKey) return false;
+function isServerKeyPasswordRequired(env, key, passwords) {
+  if (!key) return false;
   return passwords.length > 0 || env.NODE_ENV === 'production';
 }
 
@@ -394,7 +397,9 @@ export function getAiStatus(
     availableServerProviders: ['opencode', 'gemini', 'anthropic', 'openai'].filter(
       (p) => Boolean(keyByProvider[p])
     ),
-    opencodePasswordRequired: isOpenCodePasswordRequired(env, opencodeKey, passwords),
+    opencodePasswordRequired: isServerKeyPasswordRequired(env, opencodeKey, passwords),
+    serverAccessPasswordRequired: Boolean(defaultProvider) &&
+      isServerKeyPasswordRequired(env, keyByProvider[defaultProvider], passwords),
   };
 }
 
@@ -469,7 +474,9 @@ export function resolveProviderConfig(
     );
   }
 
-  if (provider === 'opencode' && !userKey && isOpenCodePasswordRequired(env, apiKey, passwords)) {
+  // Every server-provided key needs the access password when one is configured
+  // (or in production), not only the OpenCode Go key.
+  if (!userKey && isServerKeyPasswordRequired(env, apiKey, passwords)) {
     assertOpenCodePassword(cfg.accessPassword, passwords);
   }
 
@@ -512,15 +519,26 @@ export function authorizeOpenCodeAccess(
   } = {}
 ) {
   const passwords = typeof passwordLoader === 'function' ? passwordLoader(env) : [];
-  const opencodeKey = getEnvProviderKey('opencode', env, systemKeyLoader, passwords);
-  if (!opencodeKey) {
+  const keyByProvider = {
+    opencode: getEnvProviderKey('opencode', env, systemKeyLoader, passwords),
+    gemini: getEnvProviderKey('gemini', env, systemKeyLoader, passwords),
+    anthropic: getEnvProviderKey('anthropic', env, systemKeyLoader, passwords),
+    openai: getEnvProviderKey('openai', env, systemKeyLoader, passwords),
+  };
+  const preferred =
+    typeof env.AI_PROVIDER === 'string' ? env.AI_PROVIDER.trim().toLowerCase() : '';
+  const provider = VALID_PROVIDERS.has(preferred) && keyByProvider[preferred]
+    ? preferred
+    : ['opencode', 'gemini', 'anthropic', 'openai'].find((p) => keyByProvider[p]);
+  const serverKey = provider ? keyByProvider[provider] : '';
+  if (!serverKey) {
     throw new AiConfigError(
       400,
       'AI_NOT_CONFIGURED',
-      'OpenCode Go is not configured on the server.'
+      'No server AI key is configured on the server.'
     );
   }
-  if (isOpenCodePasswordRequired(env, opencodeKey, passwords)) {
+  if (isServerKeyPasswordRequired(env, serverKey, passwords)) {
     const submitted = body && typeof body === 'object' ? body.password : '';
     assertOpenCodePassword(submitted, passwords);
   }
@@ -656,12 +674,12 @@ function normalizeToolAction(name, rawArgs) {
     return {
       id,
       type: 'update_note',
-      ...(typeof args.tabId === 'string' && args.tabId.trim() ? { tabId: args.tabId.trim() } : {}),
+      ...(typeof args.tabId === 'string' && args.tabId.trim() ? { tabId: args.tabId.trim().slice(0, 100) } : {}),
       mode,
       ...(typeof args.title === 'string' ? { title: args.title.slice(0, 500) } : {}),
-      ...(typeof args.content === 'string' ? { content: args.content } : {}),
-      ...(typeof args.findText === 'string' ? { findText: args.findText } : {}),
-      ...(typeof args.replaceText === 'string' ? { replaceText: args.replaceText } : {}),
+      ...(typeof args.content === 'string' ? { content: args.content.slice(0, MAX_ACTION_CONTENT_CHARS) } : {}),
+      ...(typeof args.findText === 'string' ? { findText: args.findText.slice(0, MAX_ACTION_CONTENT_CHARS) } : {}),
+      ...(typeof args.replaceText === 'string' ? { replaceText: args.replaceText.slice(0, MAX_ACTION_CONTENT_CHARS) } : {}),
       summary:
         typeof args.summary === 'string' && args.summary.trim()
           ? args.summary.trim().slice(0, 200)
@@ -678,7 +696,7 @@ function normalizeToolAction(name, rawArgs) {
         typeof args.title === 'string' && args.title.trim()
           ? args.title.trim().slice(0, 500)
           : 'Untitled AI Note',
-      content: typeof args.content === 'string' ? args.content : '',
+      content: typeof args.content === 'string' ? args.content.slice(0, MAX_ACTION_CONTENT_CHARS) : '',
       summary:
         typeof args.summary === 'string' && args.summary.trim()
           ? args.summary.trim().slice(0, 200)
@@ -691,7 +709,7 @@ function normalizeToolAction(name, rawArgs) {
     return {
       id,
       type: 'rename_note',
-      ...(typeof args.tabId === 'string' && args.tabId.trim() ? { tabId: args.tabId.trim() } : {}),
+      ...(typeof args.tabId === 'string' && args.tabId.trim() ? { tabId: args.tabId.trim().slice(0, 100) } : {}),
       title:
         typeof args.title === 'string' && args.title.trim()
           ? args.title.trim().slice(0, 500)
@@ -786,17 +804,18 @@ async function callGemini({ apiKey, model, systemPrompt, messages, effort, fetch
     if (part.thought !== true && typeof part.text === 'string' && part.text.trim()) {
       textChunks.push(part.text);
     }
-    if (part.functionCall && typeof part.functionCall.name === 'string') {
+    if (part.functionCall && typeof part.functionCall.name === 'string' && actions.length < MAX_ACTION_COUNT) {
       const action = normalizeToolAction(part.functionCall.name, part.functionCall.args);
       if (action) actions.push(action);
     }
   }
 
-  const reply =
+  const reply = (
     textChunks.join('\n\n').trim() ||
     (actions.length > 0
       ? 'Prepared the note update below.'
-      : 'I could not generate a reply for that prompt.');
+      : 'I could not generate a reply for that prompt.')
+  ).slice(0, MAX_REPLY_CHARS);
 
   return { reply, actions, provider: 'gemini', model: answeredModel(model, data.modelVersion) };
 }
@@ -842,17 +861,18 @@ async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, e
   for (const block of contentBlocks) {
     if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
       textChunks.push(block.text);
-    } else if (block?.type === 'tool_use' && typeof block.name === 'string') {
+    } else if (block?.type === 'tool_use' && typeof block.name === 'string' && actions.length < MAX_ACTION_COUNT) {
       const action = normalizeToolAction(block.name, block.input);
       if (action) actions.push(action);
     }
   }
 
-  const reply =
+  const reply = (
     textChunks.join('\n\n').trim() ||
     (actions.length > 0
       ? 'Prepared the note update below.'
-      : 'I could not generate a reply for that prompt.');
+      : 'I could not generate a reply for that prompt.')
+  ).slice(0, MAX_REPLY_CHARS);
 
   return { reply, actions, provider: 'anthropic', model: answeredModel(model, data.model) };
 }
@@ -911,6 +931,7 @@ async function callOpenAiCompatible({
   const actions = [];
   if (Array.isArray(message.tool_calls)) {
     for (const tc of message.tool_calls) {
+      if (actions.length >= MAX_ACTION_COUNT) break;
       const fnName = tc?.function?.name;
       if (typeof fnName !== 'string') continue;
       let parsedArgs = {};
@@ -926,11 +947,12 @@ async function callOpenAiCompatible({
     }
   }
 
-  const reply =
+  const reply = (
     (typeof message.content === 'string' ? message.content.trim() : '') ||
     (actions.length > 0
       ? 'Prepared the note update below.'
-      : 'I could not generate a reply for that prompt.');
+      : 'I could not generate a reply for that prompt.')
+  ).slice(0, MAX_REPLY_CHARS);
 
   return { reply, actions, provider, model: answeredModel(model, data.model) };
 }

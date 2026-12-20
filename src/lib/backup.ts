@@ -1,4 +1,15 @@
-import { isValidAiAction, isValidAiModelId, MAX_AI_CHAT_MESSAGES } from './crypto';
+import {
+  isValidAiAction,
+  isValidAiModelId,
+  MAX_AI_ACTIONS,
+  MAX_AI_CHAT_MESSAGES,
+  MAX_AI_MESSAGE_CHARS,
+  MAX_CONTENT_LENGTH,
+  MAX_FOLDER_LENGTH,
+  MAX_TABS,
+  MAX_TITLE_LENGTH,
+  validatePadPayloadDetailed,
+} from './crypto';
 import type { AiChatMessage, AiNoteAction, NoteTab, PadPayload } from './types';
 
 function makeUniqueId(seen: Set<string>): string {
@@ -15,9 +26,6 @@ function makeUniqueId(seen: Set<string>): string {
  * Returns null when the data is not a valid pad payload.
  */
 const MAX_BACKUP_CHARS = 2_000_000;
-const MAX_TABS = 500;
-const MAX_TITLE_LENGTH = 1_000;
-const MAX_CONTENT_LENGTH = 1_000_000;
 
 function parseAiChatBackup(raw: unknown): AiChatMessage[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -29,12 +37,12 @@ function parseAiChatBackup(raw: unknown): AiChatMessage[] | undefined {
       continue;
     }
     const validActions = Array.isArray(m.actions)
-      ? (m.actions.filter(isValidAiAction).slice(0, 20) as AiNoteAction[])
+      ? (m.actions.filter(isValidAiAction).slice(0, MAX_AI_ACTIONS) as AiNoteAction[])
       : undefined;
     messages.push({
       id: typeof m.id === 'string' && m.id ? m.id.slice(0, 100) : makeUniqueId(new Set()),
       role: m.role,
-      content: m.content.slice(0, 100_000),
+      content: m.content.slice(0, MAX_AI_MESSAGE_CHARS),
       createdAt:
         typeof m.createdAt === 'number' && Number.isFinite(m.createdAt) ? m.createdAt : Date.now(),
       ...(m.role === 'assistant' && isValidAiModelId(m.model) ? { model: m.model } : {}),
@@ -87,7 +95,7 @@ export function parseWorkspaceBackup(raw: string): PadPayload | null {
         typeof tab.updatedAt === 'number' && Number.isFinite(tab.updatedAt)
           ? tab.updatedAt
           : Date.now(),
-      ...(typeof tab.folder === 'string' && tab.folder.length <= 200 && tab.folder.trim()
+      ...(typeof tab.folder === 'string' && tab.folder.length <= MAX_FOLDER_LENGTH && tab.folder.trim()
         ? { folder: tab.folder }
         : {}),
     });
@@ -99,5 +107,6 @@ export function parseWorkspaceBackup(raw: string): PadPayload | null {
       : tabs[0].id;
 
   const aiChat = parseAiChatBackup(record.aiChat);
-  return { version: 1, activeTabId, tabs, ...(aiChat ? { aiChat } : {}) };
+  const payload: PadPayload = { version: 1, activeTabId, tabs, ...(aiChat ? { aiChat } : {}) };
+  return validatePadPayloadDetailed(payload) === null ? payload : null;
 }

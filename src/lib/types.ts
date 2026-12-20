@@ -109,4 +109,5 @@ export interface EncryptedShareRecord {
   iv: string;
   ciphertext: string;
   createdAt: number;
+  expiresAt?: number;
 }

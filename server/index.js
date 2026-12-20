@@ -17,6 +17,30 @@ import {
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 const SHARE_ID_REGEX = /^[a-f0-9]{32}$/;
 
+class SqliteRateLimitStore {
+  constructor(store, prefix) {
+    this.store = store;
+    this.prefix = prefix;
+    this.windowMs = 60_000;
+  }
+
+  init(options) {
+    this.windowMs = options.windowMs;
+  }
+
+  async increment(key) {
+    return this.store.incrementRateLimit(`${this.prefix}:${key}`, this.windowMs);
+  }
+
+  async decrement(key) {
+    this.store.decrementRateLimit(`${this.prefix}:${key}`);
+  }
+
+  async resetKey(key) {
+    this.store.resetRateLimit(`${this.prefix}:${key}`);
+  }
+}
+
 function isNonEmptyString(val, maxLen = 2_000_000) {
   return typeof val === 'string' && val.length > 0 && val.length <= maxLen;
 }
@@ -91,6 +115,7 @@ export function createApp({
       max: 180,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
+      store: new SqliteRateLimitStore(store, 'read'),
       message: { error: 'RATE_LIMITED', message: 'Too many requests. Please slow down.' },
     });
     const writeLimiter = rateLimit({
@@ -98,6 +123,7 @@ export function createApp({
       max: 45,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
+      store: new SqliteRateLimitStore(store, 'write'),
       message: { error: 'RATE_LIMITED', message: 'Too many write requests. Please slow down.' },
     });
     const aiLimiter = rateLimit({
@@ -105,16 +131,36 @@ export function createApp({
       max: 25,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
+      store: new SqliteRateLimitStore(store, 'ai'),
       message: { error: 'RATE_LIMITED', message: 'Too many AI requests. Please wait a moment.' },
+    });
+    const authorizeLimiter = rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 10,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      store: new SqliteRateLimitStore(store, 'authorize'),
+      message: { error: 'RATE_LIMITED', message: 'Too many access attempts. Please wait before trying again.' },
+    });
+    // Failed password checks on chat/models count toward the same 15-minute budget.
+    const failedAuthLimiter = rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 10,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      skipSuccessfulRequests: true,
+      store: new SqliteRateLimitStore(store, 'authfail'),
+      message: { error: 'RATE_LIMITED', message: 'Too many access attempts. Please wait before trying again.' },
     });
     app.use('/api', readLimiter);
     app.post('/api/pads/:slug', writeLimiter);
     app.put('/api/pads/:slug', writeLimiter);
     app.delete('/api/pads/:slug', writeLimiter);
-    app.post('/api/ai/chat', aiLimiter);
-    app.post('/api/ai/models', aiLimiter);
-    app.post('/api/ai/authorize', aiLimiter);
+    app.post('/api/ai/chat', aiLimiter, failedAuthLimiter);
+    app.post('/api/ai/models', aiLimiter, failedAuthLimiter);
+    app.post('/api/ai/authorize', authorizeLimiter);
     app.post('/api/shares', writeLimiter);
+    app.delete('/api/shares/:id', writeLimiter);
   }
 
   app.use(express.json({ limit: '2mb' }));
@@ -194,11 +240,15 @@ export function createApp({
       if (!isBase64Bytes(body.ciphertext, null, 1_500_000)) {
         return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid or oversized ciphertext.' });
       }
+      if (!isBase64Bytes(body.deleteToken, 32, 512)) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid delete token.' });
+      }
       const share = store.createShare({
         id: body.id,
         salt: body.salt,
         iv: body.iv,
         ciphertext: body.ciphertext,
+        deleteToken: body.deleteToken,
       });
       return res.status(201).json(share);
     } catch (err) {
@@ -216,6 +266,23 @@ export function createApp({
       return res.status(404).json({ error: 'SHARE_NOT_FOUND', message: 'This shared note was not found.' });
     }
     return res.json(share);
+  });
+
+  app.delete('/api/shares/:id', (req, res, next) => {
+    try {
+      const id = req.params.id;
+      if (typeof id !== 'string' || !SHARE_ID_REGEX.test(id)) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid share id.' });
+      }
+      const deleteToken = req.get('X-Share-Delete-Token');
+      if (!isBase64Bytes(deleteToken, 32, 512)) {
+        return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Missing delete token.' });
+      }
+      const result = store.deleteShare({ id, deleteToken });
+      return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
   });
 
   app.get('/api/pads/:slug/exists', (req, res) => {

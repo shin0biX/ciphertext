@@ -23,6 +23,11 @@ export function generateShareId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Secret token for revoking a share; only its hash is stored on the server. */
+export function generateShareDeleteToken(): string {
+  return toBase64(randomBytes(32));
+}
+
 async function importShareKey(keyBytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   return globalThis.crypto.subtle.importKey(
     'raw',

@@ -30,6 +30,17 @@ describe('App routing', () => {
     expect(container.textContent).toContain('Invalid Pad URL');
   });
 
+  it('rejects multi-segment paths like /s/bad instead of merging them into a slug', () => {
+    window.history.replaceState(null, '', '/s/bad');
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(<App />);
+    });
+    expect(container.textContent).toContain('Invalid Pad URL');
+  });
+
   it('shows the invalid pad URL screen for paths with spaces or invalid characters', () => {
     window.history.replaceState(null, '', '/-bad');
     container = document.createElement('div');

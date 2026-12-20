@@ -314,6 +314,7 @@ describe('CipherPad AI API', () => {
         defaultModel: 'gemini-2.5-flash',
         availableServerProviders: ['gemini'],
         opencodePasswordRequired: false,
+        serverAccessPasswordRequired: false,
       });
       assert.equal(JSON.stringify(body).includes('secret-gemini'), false);
     } finally {
@@ -887,7 +888,16 @@ describe('CipherPad AI API', () => {
         if (url.endsWith('/models')) {
           return Response.json({ data: [{ id: 'subq-savant-1.4-free' }] });
         }
-        assert.equal(init.headers.Authorization, 'Bearer ocg-prod-key');
+        if (url.includes('generativelanguage')) {
+          return Response.json({
+            candidates: [{ content: { parts: [{ text: 'Gemini authorized reply.' }] } }],
+          });
+        }
+        if (url.includes('opencode.ai')) {
+          assert.equal(init.headers.Authorization, 'Bearer ocg-prod-key');
+        } else {
+          assert.equal(init.headers['x-goog-api-key'], 'gem-key');
+        }
         return Response.json({
           model: 'subq-savant-1.4-free',
           choices: [{ message: { content: 'Authorized reply.' } }],
@@ -957,6 +967,28 @@ describe('CipherPad AI API', () => {
       assert.equal((await okChatRes.json()).reply, 'Authorized reply.');
       assert.equal(upstreamCalls, 2);
 
+      // Server-paid Gemini keys are gated by the same access password.
+      const geminiRes = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Hi' }],
+          providerConfig: { provider: 'gemini' },
+        }),
+      });
+      assert.equal(geminiRes.status, 401);
+      assert.equal((await geminiRes.json()).error, 'OPENCODE_PASSWORD_REQUIRED');
+      const geminiOk = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Hi' }],
+          providerConfig: { provider: 'gemini', accessPassword: 'alice-secret-1' },
+        }),
+      });
+      assert.equal(geminiOk.status, 200);
+      assert.equal(upstreamCalls, 3);
+
       // Fail closed in production if OPENCODE_API_KEY is set without any access passwords.
       await assert.rejects(
         runAiChat(
@@ -1003,13 +1035,16 @@ describe('CipherPad share links', () => {
 
   it('creates and reads encrypted shares, and supports password-protected shares', async () => {
     const directId = 'a'.repeat(32);
+    const deleteToken = b64(32, 9);
     const created = await fetch(`${baseUrl}/api/shares`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: directId, salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+      body: JSON.stringify({ id: directId, salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1, deleteToken }),
     });
     assert.equal(created.status, 201);
-    assert.equal((await created.json()).id, directId);
+    const createdBody = await created.json();
+    assert.equal(createdBody.id, directId);
+    assert.ok(createdBody.expiresAt > createdBody.createdAt);
 
     const fetched = await fetch(`${baseUrl}/api/shares/${directId}`);
     assert.equal(fetched.status, 200);
@@ -1023,7 +1058,7 @@ describe('CipherPad share links', () => {
     const protectedRes = await fetch(`${baseUrl}/api/shares`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: protectedId, salt: SALT, iv: IV_2, ciphertext: CIPHERTEXT_2 }),
+      body: JSON.stringify({ id: protectedId, salt: SALT, iv: IV_2, ciphertext: CIPHERTEXT_2, deleteToken }),
     });
     assert.equal(protectedRes.status, 201);
     const protectedRecord = await (await fetch(`${baseUrl}/api/shares/${protectedId}`)).json();
@@ -1032,9 +1067,25 @@ describe('CipherPad share links', () => {
     const duplicate = await fetch(`${baseUrl}/api/shares`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: directId, salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+      body: JSON.stringify({ id: directId, salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1, deleteToken }),
     });
     assert.equal(duplicate.status, 409);
+
+    // Only the holder of the delete token can revoke a share.
+    const missingToken = await fetch(`${baseUrl}/api/shares/${directId}`, { method: 'DELETE' });
+    assert.equal(missingToken.status, 400);
+    const wrongToken = await fetch(`${baseUrl}/api/shares/${directId}`, {
+      method: 'DELETE',
+      headers: { 'X-Share-Delete-Token': b64(32, 10) },
+    });
+    assert.equal(wrongToken.status, 403);
+    const revoked = await fetch(`${baseUrl}/api/shares/${directId}`, {
+      method: 'DELETE',
+      headers: { 'X-Share-Delete-Token': deleteToken },
+    });
+    assert.equal(revoked.status, 200);
+    assert.equal((await revoked.json()).deleted, true);
+    assert.equal((await fetch(`${baseUrl}/api/shares/${directId}`)).status, 404);
   });
 
   it('rejects invalid share ids, bodies, and missing shares', async () => {
@@ -1044,7 +1095,7 @@ describe('CipherPad share links', () => {
     const badBody = await fetch(`${baseUrl}/api/shares`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'bad', salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1 }),
+      body: JSON.stringify({ id: 'bad', salt: '', iv: IV_1, ciphertext: CIPHERTEXT_1, deleteToken: b64(32, 11) }),
     });
     assert.equal(badBody.status, 400);
 

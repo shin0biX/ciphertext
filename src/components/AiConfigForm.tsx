@@ -47,7 +47,9 @@ export function AiConfigForm({
   idPrefix = 'ai',
 }: AiConfigFormProps) {
   const serverAvailable = Boolean(serverStatus?.serverConfigured);
-  const passwordGated = Boolean(serverStatus?.opencodePasswordRequired);
+  const passwordGated = Boolean(
+    serverStatus?.serverAccessPasswordRequired ?? serverStatus?.opencodePasswordRequired
+  );
   const serverUnlocked = Boolean(settings.accessPassword.trim());
   const canUseServer = serverAvailable && (!passwordGated || serverUnlocked);
   const usingServerMode =
@@ -169,7 +171,7 @@ export function AiConfigForm({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[12px]">
               <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden="true" />
-              <span className="font-medium text-[var(--fg)]">OpenCode Go unlocked</span>
+              <span className="font-medium text-[var(--fg)]">Server AI unlocked</span>
             </div>
             <button
               type="button"

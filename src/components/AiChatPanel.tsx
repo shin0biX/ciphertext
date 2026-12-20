@@ -319,7 +319,7 @@ export function AiChatPanel({
       await onUnlockOpenCode(trimmed);
       setUnlockDraft('');
     } catch (err) {
-      setUnlockError(err instanceof Error ? err.message : 'Incorrect OpenCode Go access password.');
+      setUnlockError(err instanceof Error ? err.message : 'Incorrect server AI access password.');
     } finally {
       setUnlocking(false);
     }
@@ -501,8 +501,8 @@ export function AiChatPanel({
             <button
               type="button"
               onClick={onLockOpenCode}
-              title="Lock OpenCode Go access"
-              aria-label="Lock OpenCode Go access"
+              title="Lock server AI access"
+              aria-label="Lock server AI access"
               className="cursor-pointer inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
             >
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
