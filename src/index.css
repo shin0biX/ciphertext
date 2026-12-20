@@ -15,6 +15,8 @@
   --fg: #202124;
   --fg-muted: #73757d;
   --border: #e4e4e8;
+  --chat-diagram-bg: #202938;
+  --chat-diagram-grid: #344257;
   --accent: #202124;
   --accent-hover: #36383d;
   --on-accent: #ffffff;
@@ -38,6 +40,8 @@
   --fg: #ededef;
   --fg-muted: #929298;
   --border: #303034;
+  --chat-diagram-bg: #171c26;
+  --chat-diagram-grid: #2a3649;
   --accent: #ededef;
   --accent-hover: #d6d6da;
   --on-accent: #19191b;
@@ -449,11 +453,12 @@ body {
 }
 
 .diagram-canvas {
-  background: radial-gradient(circle, var(--border) 1px, transparent 1px) center / 14px 14px var(--bg);
+  background: radial-gradient(circle, var(--chat-diagram-grid) 1px, transparent 1px) center / 14px 14px var(--chat-diagram-bg);
 }
 
 .chat-diagram-preview {
   padding: 0.65rem;
+  background: var(--chat-diagram-bg);
 }
 
 .chat-diagram-preview > img {
@@ -479,7 +484,7 @@ body {
   position: absolute;
   inset: auto 0 0;
   height: 2.5rem;
-  background: linear-gradient(transparent, var(--surface));
+  background: linear-gradient(transparent, var(--chat-diagram-bg));
   pointer-events: none;
   content: '';
 }
