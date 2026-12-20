@@ -6,7 +6,7 @@ import {
   toggleLinePrefix,
   wrapSelection,
 } from './formatter';
-import { prepareMarkdownPreview, renderSafeMarkdown } from './markdown';
+import { modernizeMermaidSvg, prepareMarkdownPreview, renderSafeMarkdown } from './markdown';
 
 describe('Obsidian Markdown renderer & formatter', () => {
   it('renders YAML frontmatter properties, callouts, highlights, wikilinks, tags, and tasks', () => {
@@ -151,17 +151,18 @@ describe('Mermaid Markdown preview', () => {
       container.innerHTML = await preview.renderDiagrams!();
       const svg = decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '');
       expect(svg).toContain('SYN-ACK');
-      expect(svg).toContain('#242529');
-      expect(svg).toContain('#e6e7eb');
+      expect(svg).toContain('#242832');
+      expect(svg).toContain('#edf0f6');
       expect(svg).not.toContain('linearGradient');
+      expect(svg).toMatch(/<rect class="actor"[^>]*rx="10"/);
     }
     const print = prepareMarkdownPreview(content, { print: true });
     container.innerHTML = await print.renderDiagrams!();
     expect(container.querySelector('.mermaid-diagram-print img')).not.toBeNull();
-    expect(decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '')).not.toContain('#242529');
+    expect(decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '')).not.toContain('#242832');
   });
 
-  it('renders flowcharts with matte borders and no neon gradient', async () => {
+  it('renders flowcharts with matte borders, rounded cards, and no neon gradient', async () => {
     const content = [
       '```mermaid',
       'flowchart TD',
@@ -173,11 +174,30 @@ describe('Mermaid Markdown preview', () => {
     const container = document.createElement('div');
     container.innerHTML = await preview.renderDiagrams!();
     const svg = decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '');
-    expect(svg).toContain('#242529');
-    expect(svg).toContain('#454852');
+    expect(svg).toContain('#242832');
+    expect(svg).toContain('#515a6c');
+    expect(svg).toMatch(/<g class="node [^"]*"[^>]*><rect rx="10" ry="10"/);
+    expect(svg).toContain('rx="8"');
     expect(svg).not.toContain('linearGradient');
     expect(svg).not.toContain('#0042eb');
     expect(svg).not.toContain('#eb0042');
+  });
+
+  it('polishes Mermaid SVG shapes with rounded frames and soft label pills', () => {
+    const sample = [
+      '<g class="cluster" data-id="S"><rect x="0" y="0" width="10" height="10" fill="var(--_cb)" stroke="var(--_cs)"/></g>',
+      '<g class="node default" data-id="A"><rect x="0" y="0" width="10" height="10" fill="var(--_mb)" stroke="var(--_nb)"/></g>',
+      '<g class="node default" data-id="B"><rect x="0" y="0" width="10" height="10" rx="5" fill="var(--_mb)" stroke="var(--_nb)"/></g>',
+      '<g class="edgeLabel" data-id="e"><rect x="0" y="0" width="10" height="10" rx="6" fill="var(--_feb)" stroke="var(--_l)" stroke-width="1"/></g>',
+      '<rect class="actor" fill="var(--_ab)" x="0" y="0" width="10" height="10" rx="3" ry="3"/>',
+    ].join('');
+    const out = modernizeMermaidSvg(sample);
+    expect(out).toContain('<g class="cluster" data-id="S"><rect rx="14" ry="14" stroke-dasharray="5 5"');
+    expect(out).toContain('<g class="node default" data-id="A"><rect rx="10" ry="10"');
+    // Shapes that already have a corner radius keep it.
+    expect(out).toContain('<g class="node default" data-id="B"><rect x="0" y="0" width="10" height="10" rx="5"');
+    expect(out).toContain('rx="8" ry="8" fill="var(--_feb)" stroke="var(--_cs)"');
+    expect(out).toContain('<rect class="actor" fill="var(--_ab)" x="0" y="0" width="10" height="10" rx="10" ry="10"/>');
   });
 });
 

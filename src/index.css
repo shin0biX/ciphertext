@@ -15,8 +15,8 @@
   --fg: #202124;
   --fg-muted: #73757d;
   --border: #e4e4e8;
-  --diagram-bg: #1c1d21;
-  --diagram-grid: #2b2d33;
+  --diagram-bg: #191b20;
+  --diagram-grid: #2a2e39;
   --accent: #202124;
   --accent-hover: #36383d;
   --on-accent: #ffffff;
@@ -40,8 +40,8 @@
   --fg: #ededef;
   --fg-muted: #929298;
   --border: #303034;
-  --diagram-bg: #16171a;
-  --diagram-grid: #25272c;
+  --diagram-bg: #14161b;
+  --diagram-grid: #232733;
   --accent: #ededef;
   --accent-hover: #d6d6da;
   --on-accent: #19191b;
@@ -366,10 +366,10 @@ body {
 
 .prose-cipher .mermaid-diagram {
   margin: 1.2em 0;
-  padding: 0.75rem;
+  padding: 0.9rem;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--diagram-bg);
   print-color-adjust: exact;
   break-inside: avoid;

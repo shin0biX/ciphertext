@@ -431,6 +431,35 @@ interface MarkdownPreview {
   renderDiagrams?: () => Promise<string>;
 }
 
+/**
+ * Polishes Mermaid v13 SVG output: rounds process nodes and subgraphs, softens
+ * edge-label pills, and keeps the clean card look when diagrams are embedded as images.
+ */
+export function modernizeMermaidSvg(svg: string): string {
+  let out = svg;
+  // Subgraph frames: rounded and dashed.
+  out = out.replace(
+    /(<g class="cluster"[^>]*><rect\b)(?![^>]*\brx=)([^>]*>)/g,
+    '$1 rx="14" ry="14" stroke-dasharray="5 5"$2'
+  );
+  // Process nodes: add rounded corners where the shape has none yet.
+  out = out.replace(
+    /(<g class="node [^"]*"[^>]*><rect\b)(?![^>]*\brx=)([^>]*>)/g,
+    '$1 rx="10" ry="10"$2'
+  );
+  // Sequence diagram actors and notes: rounded cards instead of sharp boxes.
+  out = out.replace(/<rect class="actor"([^>]*?)rx="3" ry="3"/g, '<rect class="actor"$1rx="10" ry="10"');
+  out = out.replace(/<rect class="note"([^>]*?)rx="[^"]*" ry="[^"]*"/g, '<rect class="note"$1rx="10" ry="10"');
+  // Edge labels: slightly rounder pills with a soft border.
+  out = out.replace(/<g class="edgeLabel"([^>]*)>(<rect\b[^>]*>)/g, (_match, gAttrs: string, rect: string) => {
+    const nextRect = rect
+      .replace(/\brx="[^"]*"/, 'rx="8" ry="8"')
+      .replace(/\bstroke="var\(--_l\)"/, 'stroke="var(--_cs)"');
+    return `<g class="edgeLabel"${gAttrs}>${nextRect}`;
+  });
+  return out;
+}
+
 export function prepareMarkdownPreview(
   markdown: string,
   { chat = false, theme = 'light', print = false }: { chat?: boolean; theme?: ThemeMode; print?: boolean } = {},
@@ -460,78 +489,104 @@ export function prepareMarkdownPreview(
       }
 
       const dark = theme === 'dark';
-      const background = dark ? '#16171a' : '#1c1d21';
-      const nodeBkg = dark ? '#242529' : '#26282d';
-      const nodeBorder = '#454852';
-      const text = '#e6e7eb';
-      const mutedText = '#c9ccd4';
-      const line = '#8b909c';
+      const background = dark ? '#14161b' : '#191b20';
+      const nodeBkg = dark ? '#242832' : '#272b35';
+      const nodeBorder = '#515a6c';
+      const text = '#edf0f6';
+      const mutedText = '#c9cfdb';
+      const line = '#8892a6';
+      const edgeLabelBkg = dark ? '#1d2028' : '#22252e';
+      const diagramThemeCSS = `
+        .nodeLabel { font-weight: 500; letter-spacing: 0.005em; }
+        .cluster-label { font-weight: 600; letter-spacing: 0.015em; }
+        .cluster rect { rx: 14px; ry: 14px; stroke-dasharray: 5 5; }
+        .edgeLabel text { font-weight: 500; }
+        .edgeLabel rect { rx: 8px; ry: 8px; stroke-width: 1px; }
+        .node rect:not([rx]) { rx: 10px; ry: 10px; }
+        .actor rect, .actor-bottom rect { rx: 10px; ry: 10px; }
+      `;
       const diagramConfig: MermaidConfig = {
         theme: print ? 'neutral' : 'base',
         securityLevel: 'strict',
         secure: [
           'secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
-          'theme', 'themeVariables', 'look', 'darkMode', 'useGradient',
+          'theme', 'themeVariables', 'themeCSS', 'look', 'darkMode', 'useGradient',
+          'flowchart', 'groupTitlePosition', 'curve',
         ],
         ...(!print && {
+          groupTitlePosition: 'top-left',
+          flowchart: {
+            curve: 'basis',
+            nodeSpacing: 46,
+            rankSpacing: 64,
+            diagramPadding: 18,
+            padding: 16,
+            wrappingWidth: 260,
+            useMaxWidth: true,
+          },
+          themeCSS: diagramThemeCSS,
           themeVariables: {
             darkMode: true,
             fontFamily: '"Geist", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif',
-            fontSize: '13.5px',
+            fontSize: '14px',
+            fontWeight: '500',
             background,
             embedBkg: background,
             mainBkg: nodeBkg,
             nodeBorder,
             nodeTextColor: text,
-            radius: '8px',
-            diamondRadius: '4px',
-            strokeWidth: '1.25px',
+            radius: 10,
+            diamondRadius: 5,
+            nodePaddingX: 20,
+            nodePaddingY: 12,
+            strokeWidth: '1.5px',
             clusterStrokeWidth: '1px',
             dropShadow: 'none',
             primaryColor: nodeBkg,
             primaryTextColor: text,
             primaryBorderColor: nodeBorder,
-            secondaryColor: dark ? '#1e1f24' : '#22242a',
+            secondaryColor: dark ? '#1f2229' : '#232730',
             secondaryTextColor: mutedText,
-            secondaryBorderColor: '#3a3d45',
-            tertiaryColor: dark ? '#1a1b1f' : '#1f2126',
+            secondaryBorderColor: '#3d4350',
+            tertiaryColor: dark ? '#1b1d23' : '#20232b',
             tertiaryTextColor: mutedText,
-            tertiaryBorderColor: '#363940',
-            clusterBkg: dark ? '#1b1c20' : '#202227',
-            clusterBorder: '#383b43',
+            tertiaryBorderColor: '#383d49',
+            clusterBkg: dark ? '#1a1c22' : '#1f2228',
+            clusterBorder: '#363c48',
             titleColor: text,
             textColor: text,
             lineColor: line,
             arrowheadColor: line,
-            edgeLabelBackground: background,
+            edgeLabelBackground: edgeLabelBkg,
             actorBkg: nodeBkg,
             actorBorder: nodeBorder,
             actorTextColor: text,
             actorLineColor: nodeBorder,
             signalColor: line,
             signalTextColor: text,
-            noteBkgColor: nodeBkg,
+            noteBkgColor: edgeLabelBkg,
             noteTextColor: mutedText,
             noteBorderColor: nodeBorder,
-            mutedBkg: dark ? '#1e1f24' : '#22242a',
-            mutedBorder: '#3a3d45',
-            linkInkColor: '#a6abb6',
+            mutedBkg: dark ? '#1f2229' : '#232730',
+            mutedBorder: '#3d4350',
+            linkInkColor: '#adb6c6',
             lineTextColor: text,
             frameBorder: nodeBorder,
             labelBoxBkgColor: nodeBkg,
             labelBoxBorderColor: nodeBorder,
             labelTextColor: text,
             loopTextColor: mutedText,
-            activationBkgColor: '#2d2f36',
-            activationBorderColor: '#525663',
+            activationBkgColor: '#2f3440',
+            activationBorderColor: '#5a6478',
           },
         }),
       };
       const blocks = await Promise.all(diagrams.map(async (source, index) => {
         try {
-          const { svg, width, height } = await mermaid.render(`cipherpad-${nonce}-${index}`, source, {
+          const { svg: rawSvg, width, height } = await mermaid.render(`cipherpad-${nonce}-${index}`, source, {
             config: diagramConfig,
           });
+          const svg = modernizeMermaidSvg(rawSvg);
           // Render as an image to keep diagram markup and styles outside the note DOM.
           const image = `<img alt="Mermaid diagram" width="${width}" height="${height}" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
           if (!chat) return `<figure class="mermaid-diagram${print ? ' mermaid-diagram-print' : ''}" data-diagram-hash="${hashDiagramSource(source)}">${image}</figure>`;
