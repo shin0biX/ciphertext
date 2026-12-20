@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp } from './index.js';
+import { fetchAiModels, getAiStatus, readSystemOpenCodeGoKey } from './ai.js';
 import { normalizeSlug } from './storage.js';
 
 const b64 = (bytes, fill) => Buffer.alloc(bytes, fill).toString('base64');
@@ -270,6 +273,494 @@ describe('CipherPad API', () => {
     } finally {
       limitedApp.locals.store.close();
       await new Promise((resolve) => limitedServer.close(resolve));
+    }
+  });
+});
+
+describe('CipherPad AI API', () => {
+  let tmpDistDir;
+
+  before(() => {
+    tmpDistDir = fs.mkdtempSync(path.join(os.tmpdir(), '.cipherpad-ai-'));
+  });
+
+  after(() => {
+    fs.rmSync(tmpDistDir, { recursive: true, force: true });
+  });
+
+  it('reports server AI configuration status without leaking secrets', async () => {
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: { GEMINI_API_KEY: 'secret-gemini', GEMINI_MODEL: 'gemini-2.5-flash' },
+      aiSystemKeyLoader: () => '',
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai/status`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.deepEqual(body, {
+        serverConfigured: true,
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-2.5-flash',
+        availableServerProviders: ['gemini'],
+      });
+      assert.equal(JSON.stringify(body).includes('secret-gemini'), false);
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('returns 400 AI_NOT_CONFIGURED when neither server nor user provides a key', async () => {
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {},
+      aiSystemKeyLoader: () => '',
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Hello' }],
+          context: { scope: 'none', tabs: [] },
+        }),
+      });
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.equal(body.error, 'AI_NOT_CONFIGURED');
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('rejects private or non-https custom base URLs', async () => {
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {},
+      aiSystemKeyLoader: () => '',
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      for (const baseUrl of [
+        'http://127.0.0.1:5005/v1',
+        'https://localhost:8080/v1',
+        'https://192.168.1.5/v1',
+        'https://[::ffff:127.0.0.1]/v1',
+      ]) {
+        const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: [{ role: 'user', content: 'Hello' }],
+            providerConfig: { provider: 'openai', apiKey: 'sk-test', baseUrl },
+          }),
+        });
+        assert.equal(res.status, 400);
+        const body = await res.json();
+        assert.equal(body.error, 'INVALID_BASE_URL');
+      }
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('keeps the system credential local and requires a user key for custom endpoints', async () => {
+    const env = { NODE_ENV: 'production', OPENAI_API_KEY: 'shared-test-key' };
+    const systemKeyLoader = () => assert.fail('Production must not load the system key');
+    assert.deepEqual(getAiStatus(env, { systemKeyLoader }).availableServerProviders, ['openai']);
+    await assert.rejects(fetchAiModels({
+      providerConfig: { provider: 'openai', baseUrl: 'https://example.com/v1' },
+    }, {
+      env,
+      systemKeyLoader,
+      fetchImpl: () => assert.fail('Custom endpoint must not receive the server key'),
+    }), { code: 'AI_NOT_CONFIGURED' });
+  });
+
+  it('returns custom models and rejects redirects without forwarding the key', async () => {
+    let redirect = false;
+    let redirectedRequests = 0;
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        if (redirect) res.writeHead(307, { Location: '/redirected' }).end();
+        else res.end(JSON.stringify({ data: [{ id: 'local-model' }] }));
+      } else {
+        redirectedRequests += 1;
+        res.end('{}');
+      }
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const payload = {
+        providerConfig: {
+          provider: 'openai',
+          baseUrl: `http://localhost:${server.address().port}/v1`,
+          apiKey: 'test-key',
+        },
+      };
+      const opts = { env: { ALLOW_LOCAL_AI_URLS: '1' }, systemKeyLoader: () => '' };
+      const result = await fetchAiModels(payload, opts);
+      assert.deepEqual(result.models.map(({ id }) => id), ['local-model']);
+      redirect = true;
+      await assert.rejects(fetchAiModels(payload, opts), { code: 'AI_PROVIDER_ERROR' });
+      assert.equal(redirectedRequests, 0);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('calls Gemini with server key and returns text plus structured note actions', async () => {
+    let capturedUrl = '';
+    let capturedHeaders = {};
+    let capturedBody = null;
+    const mockFetch = async (url, init) => {
+      capturedUrl = url;
+      capturedHeaders = init.headers;
+      capturedBody = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'I added the deployment checklist to your note.' },
+                  {
+                    functionCall: {
+                      name: 'update_note',
+                      args: {
+                        tabId: 'tab-1',
+                        mode: 'append',
+                        content: '## Checklist\n- [ ] Verify tunnel',
+                        summary: 'Append deployment checklist',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: { GEMINI_API_KEY: 'gem-server-key' },
+      aiSystemKeyLoader: () => '',
+      aiFetch: mockFetch,
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Add a checklist to my note' }],
+          context: {
+            scope: 'active',
+            activeTabId: 'tab-1',
+            tabs: [{ id: 'tab-1', title: 'Deploy', content: '# Server notes' }],
+          },
+        }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.provider, 'gemini');
+      assert.equal(body.reply, 'I added the deployment checklist to your note.');
+      assert.equal(body.actions.length, 1);
+      assert.equal(body.actions[0].type, 'update_note');
+      assert.equal(body.actions[0].mode, 'append');
+      assert.equal(body.actions[0].status, 'pending');
+      assert.match(capturedUrl, /generativelanguage\.googleapis\.com/);
+      assert.equal(capturedHeaders['x-goog-api-key'], 'gem-server-key');
+      assert.match(capturedBody.systemInstruction.parts[0].text, /# Server notes/);
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('supports user-provided OpenAI-compatible key and create_note tool call', async () => {
+    let capturedAuth = '';
+    let capturedUrl = '';
+    const mockFetch = async (url, init) => {
+      capturedUrl = url;
+      capturedAuth = init.headers.Authorization;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: 'Created a new Python notes tab for you.',
+                tool_calls: [
+                  {
+                    type: 'function',
+                    function: {
+                      name: 'create_note',
+                      arguments: JSON.stringify({
+                        title: 'Python Basics',
+                        content: '# Python\n```python\nprint("hi")\n```',
+                        summary: 'Create Python Basics note',
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {},
+      aiSystemKeyLoader: () => '',
+      aiFetch: mockFetch,
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Make a new note about Python basics' }],
+          context: { scope: 'none', tabs: [] },
+          providerConfig: {
+            provider: 'openai',
+            apiKey: 'user-sk-123',
+            model: 'gpt-4o-mini',
+            baseUrl: 'https://api.example-llm.test/v1/',
+          },
+        }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(capturedUrl, 'https://api.example-llm.test/v1/chat/completions');
+      assert.equal(capturedAuth, 'Bearer user-sk-123');
+      assert.equal(body.actions.length, 1);
+      assert.equal(body.actions[0].type, 'create_note');
+      assert.equal(body.actions[0].title, 'Python Basics');
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('reads system OpenCode Go key, fetches free models first, and sends required session headers', async () => {
+    const tempDb = path.join(tmpDistDir, 'opencode-test.db');
+    const sqlite = new DatabaseSync(tempDb);
+    sqlite.exec(
+      'CREATE TABLE credential (id TEXT, integration_id TEXT, label TEXT, value TEXT, active INTEGER);'
+    );
+    sqlite
+      .prepare('INSERT INTO credential VALUES (?, ?, ?, ?, ?)')
+      .run('c1', 'opencode-go', 'OpenCode Go', JSON.stringify({ type: 'api', key: 'ocg-key-1' }), 1);
+    sqlite.close();
+
+    assert.equal(readSystemOpenCodeGoKey(tempDb), 'ocg-key-1');
+
+    let capturedChatHeaders = {};
+    let capturedChatUrl = '';
+    const mockFetch = async (url, init) => {
+      if (url.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 'deepseek-v4.1-flash' },
+              { id: 'subq-savant-1.4-free' },
+              { id: 'iceman-contributor-free' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      capturedChatUrl = url;
+      capturedChatHeaders = init.headers;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Ready from OpenCode Go.' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {},
+      aiSystemKeyLoader: () => readSystemOpenCodeGoKey(tempDb),
+      aiFetch: mockFetch,
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const statusRes = await fetch(`${base}/api/ai/status`);
+      const status = await statusRes.json();
+      assert.equal(status.defaultProvider, 'opencode');
+      assert.equal(status.defaultModel, 'subq-savant-1.4-free');
+
+      const modelsRes = await fetch(`${base}/api/ai/models`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerConfig: { provider: 'opencode' } }),
+      });
+      assert.equal(modelsRes.status, 200);
+      const modelsData = await modelsRes.json();
+      assert.equal(modelsData.provider, 'opencode');
+      assert.equal(modelsData.models[0].free, true);
+      assert.deepEqual(
+        modelsData.models.map((m) => m.id),
+        ['iceman-contributor-free', 'subq-savant-1.4-free', 'deepseek-v4.1-flash']
+      );
+
+      const chatRes = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: 'cipherpad-session-123',
+          messages: [{ role: 'user', content: 'Hi' }],
+          context: { scope: 'none', tabs: [] },
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      assert.equal(capturedChatUrl, 'https://opencode.ai/zen/go/v1/chat/completions');
+      assert.equal(capturedChatHeaders.Authorization, 'Bearer ocg-key-1');
+      assert.equal(capturedChatHeaders['User-Agent'], 'cipherpad/1.0');
+      assert.equal(capturedChatHeaders['x-opencode-session'], 'cipherpad-session-123');
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('routes a user-entered Gemini key to Gemini even when auto mode has a system OpenCode Go key', async () => {
+    let hitUrl = '';
+    const mockFetch = async (url) => {
+      hitUrl = url;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Hello from Gemini' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {},
+      aiSystemKeyLoader: () => 'ocg-system-key',
+      aiFetch: mockFetch,
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Hi' }],
+          context: { scope: 'none', tabs: [] },
+          providerConfig: { apiKey: 'AIzaUserCustomKey' },
+        }),
+      });
+      assert.equal(res.status, 200);
+      assert.match(hitUrl, /generativelanguage\.googleapis\.com/);
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('supports Anthropic messages API and model fetching', async () => {
+    const mockFetch = async (url, init) => {
+      if (url.endsWith('/models')) {
+        assert.equal(init.headers['x-api-key'], 'sk-ant-test');
+        return new Response(
+          JSON.stringify({ data: [{ id: 'claude-3-5-sonnet-latest', display_name: 'Claude 3.5 Sonnet' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      assert.equal(url, 'https://api.anthropic.com/v1/messages');
+      assert.equal(init.headers['x-api-key'], 'sk-ant-test');
+      return new Response(
+        JSON.stringify({
+          content: [
+            { type: 'text', text: 'Updated your note with Claude.' },
+            {
+              type: 'tool_use',
+              name: 'rename_note',
+              input: { title: 'Renamed by Claude', summary: 'Rename note' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const app = createApp({
+      dbPath: ':memory:',
+      distDir: tmpDistDir,
+      aiEnv: {},
+      aiSystemKeyLoader: () => '',
+      aiFetch: mockFetch,
+    });
+    const server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const modelsRes = await fetch(`${base}/api/ai/models`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerConfig: { apiKey: 'sk-ant-test' } }),
+      });
+      assert.equal(modelsRes.status, 200);
+      const modelsData = await modelsRes.json();
+      assert.equal(modelsData.provider, 'anthropic');
+      assert.equal(modelsData.models[0].id, 'claude-3-5-sonnet-latest');
+
+      const chatRes = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'Rename my note' }],
+          providerConfig: { apiKey: 'sk-ant-test' },
+        }),
+      });
+      assert.equal(chatRes.status, 200);
+      const chatData = await chatRes.json();
+      assert.equal(chatData.provider, 'anthropic');
+      assert.equal(chatData.actions[0].type, 'rename_note');
+      assert.equal(chatData.actions[0].title, 'Renamed by Claude');
+    } finally {
+      app.locals.store.close();
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 });

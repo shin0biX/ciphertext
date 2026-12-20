@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   Check,
   Columns2,
   Copy,
@@ -29,9 +30,21 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import {
+  applyAiAction,
+  fetchAiModels,
+  fetchAiStatus,
+  loadAiSettings,
+  revertAiAction,
+  saveAiSettings,
+  sendAiChat,
+  type AiModelOption,
+  type AiServerStatus,
+  type AiSettings,
+} from '../lib/ai';
 import { ApiError, createPad, deletePad, updatePad } from '../lib/api';
 import { parseWorkspaceBackup } from '../lib/backup';
-import { derivePadSecrets, encryptPadPayload, generateSalt } from '../lib/crypto';
+import { derivePadSecrets, encryptPadPayload, generateSalt, MAX_AI_CHAT_MESSAGES } from '../lib/crypto';
 import {
   formatNotePreview,
   formatObsidianNote,
@@ -51,7 +64,17 @@ import {
 } from '../lib/importFiles';
 import { recordRecentWorkspace } from '../lib/recent';
 import { restoreTabFromTrash, type TrashEntry } from '../lib/trash';
-import type { EditorMode, NoteTab, PadPayload, ThemeMode } from '../lib/types';
+import type {
+  AiChatMessage,
+  AiContextScope,
+  AiNoteAction,
+  EditorMode,
+  NoteTab,
+  PadPayload,
+  ThemeMode,
+} from '../lib/types';
+import { AiChatPanel } from './AiChatPanel';
+import { AiConfigForm, formatProviderLabel } from './AiConfigForm';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { FindInNoteBar } from './FindInNoteBar';
 import { Modal } from './Modal';
@@ -255,6 +278,26 @@ export function PadWorkspace({
   const [trash, setTrash] = useState<TrashEntry[]>([]);
   const [trashOpen, setTrashOpen] = useState(false);
 
+  // AI assistant state (chat history persists encrypted in PadPayload)
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMessages, setAiMessages] = useState<AiChatMessage[]>(initialPayload.aiChat ?? []);
+  const [aiSending, setAiSending] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSelection, setAiSelection] = useState('');
+  const [aiSettings, setAiSettings] = useState<AiSettings>(loadAiSettings);
+  const [aiServerStatus, setAiServerStatus] = useState<AiServerStatus | null>(null);
+  const [aiModels, setAiModels] = useState<AiModelOption[]>([]);
+  const [aiFetchingModels, setAiFetchingModels] = useState(false);
+  const [aiModelsError, setAiModelsError] = useState<string | null>(null);
+  const aiSessionIdRef = useRef<string>(`cipherpad-${createTabId()}`);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const aiModelsAbortRef = useRef<AbortController | null>(null);
+  const aiInputRef = useRef<HTMLTextAreaElement>(null);
+  const tabsRef = useRef(tabs);
+  const activeTabIdRef = useRef(activeTabId);
+  tabsRef.current = tabs;
+  activeTabIdRef.current = activeTabId;
+
   // Modals & Menus
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -297,14 +340,34 @@ export function PadWorkspace({
     return id;
   }, []);
 
-  // Clear pending timers on unmount so no state updates run after teardown.
+  // Clear pending timers and any in-flight AI request on unmount.
   useEffect(() => {
     const timers = timeoutsRef.current;
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
+      aiAbortRef.current?.abort();
+      aiModelsAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAiStatus()
+      .then((status) => {
+        if (!cancelled) setAiServerStatus(status);
+      })
+      .catch(() => {
+        // Ignore status check failures when offline.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    saveAiSettings(aiSettings);
+  }, [aiSettings]);
 
   // Record opt-in recent workspace when unlocked
   useEffect(() => {
@@ -341,6 +404,8 @@ export function PadWorkspace({
   useEffect(() => {
     setTabs(initialPayload.tabs);
     setActiveTabId(initialPayload.activeTabId);
+    setAiMessages(initialPayload.aiChat ?? []);
+    setAiError(null);
     setVersion(initialVersion);
     setLastUpdatedAt(initialUpdatedAt);
     setDirty(initialDirty);
@@ -495,8 +560,9 @@ export function PadWorkspace({
       version: 1,
       activeTabId: activeTab?.id ?? tabs[0].id,
       tabs,
+      ...(aiMessages.length > 0 ? { aiChat: aiMessages } : {}),
     }),
-    [activeTab?.id, tabs]
+    [activeTab?.id, aiMessages, tabs]
   );
 
   const showTempNotice = useCallback(
@@ -821,12 +887,213 @@ export function PadWorkspace({
     }
   };
 
+  const updateAiActionState = useCallback(
+    (messageId: string, actionId: string, updater: (action: AiNoteAction) => AiNoteAction) => {
+      setAiMessages((prev) =>
+        prev.map((m) =>
+          m.id !== messageId || !m.actions
+            ? m
+            : { ...m, actions: m.actions.map((a) => (a.id === actionId ? updater(a) : a)) }
+        )
+      );
+    },
+    []
+  );
+
+  const handleApplyAiAction = useCallback(
+    (messageId: string, actionId: string) => {
+      const msg = aiMessages.find((m) => m.id === messageId);
+      const targetAction = msg?.actions?.find((a) => a.id === actionId);
+      if (!targetAction) return;
+
+      const res = applyAiAction(tabs, activeTab.id, targetAction);
+      if (res.error) {
+        setAiError(res.error);
+        return;
+      }
+      setAiError(null);
+      setTabs(res.tabs);
+      setActiveTabId(res.activeTabId);
+      updateAiActionState(messageId, actionId, () => res.action);
+      setDirty(true);
+      showTempNotice(res.action.summary);
+    },
+    [activeTab.id, aiMessages, showTempNotice, tabs, updateAiActionState]
+  );
+
+  const handleRevertAiAction = useCallback(
+    (messageId: string, actionId: string) => {
+      const msg = aiMessages.find((m) => m.id === messageId);
+      const targetAction = msg?.actions?.find((a) => a.id === actionId);
+      if (!targetAction) return;
+
+      const res = revertAiAction(tabs, activeTab.id, targetAction);
+      if (res.error) {
+        setAiError(res.error);
+        return;
+      }
+      setAiError(null);
+      setTabs(res.tabs);
+      setActiveTabId(res.activeTabId);
+      updateAiActionState(messageId, actionId, () => res.action);
+      setDirty(true);
+      showTempNotice('Reverted AI edit');
+    },
+    [activeTab.id, aiMessages, showTempNotice, tabs, updateAiActionState]
+  );
+
+  const handleDismissAiAction = useCallback(
+    (messageId: string, actionId: string) => {
+      updateAiActionState(messageId, actionId, (a) => ({ ...a, status: 'dismissed' }));
+      setDirty(true);
+    },
+    [updateAiActionState]
+  );
+
+  const handleSendAiPrompt = useCallback(
+    async (prompt: string) => {
+      const trimmed = prompt.trim();
+      if (!trimmed || aiSending) return;
+
+      const userMsg: AiChatMessage = {
+        id: createTabId(),
+        role: 'user',
+        content: trimmed,
+        createdAt: Date.now(),
+      };
+
+      const historySnapshot = [...aiMessages, userMsg].slice(-30);
+      setAiMessages((prev) => [...prev, userMsg].slice(-MAX_AI_CHAT_MESSAGES));
+      setAiError(null);
+      setAiSending(true);
+      setDirty(true);
+
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+      const attachedSelection = aiSelection;
+      if (attachedSelection) setAiSelection('');
+
+      try {
+        const result = await sendAiChat({
+          messages: historySnapshot,
+          scope: aiSettings.contextScope,
+          activeTabId: activeTab.id,
+          tabs,
+          selection: attachedSelection,
+          settings: aiSettings,
+          sessionId: aiSessionIdRef.current,
+          signal: controller.signal,
+        });
+
+        let finalActions = result.actions ?? [];
+        if (aiSettings.autoApply && finalActions.length > 0) {
+          let nextTabs = tabsRef.current;
+          let nextActiveId = activeTabIdRef.current;
+          const processed: AiNoteAction[] = [];
+          for (const action of finalActions) {
+            const res = applyAiAction(nextTabs, nextActiveId, action);
+            if (!res.error) {
+              nextTabs = res.tabs;
+              nextActiveId = res.activeTabId;
+              processed.push(res.action);
+            } else {
+              processed.push(action);
+            }
+          }
+          setTabs(nextTabs);
+          setActiveTabId(nextActiveId);
+          finalActions = processed;
+        }
+
+        const assistantMsg: AiChatMessage = {
+          id: createTabId(),
+          role: 'assistant',
+          content: result.reply,
+          createdAt: Date.now(),
+          ...(finalActions.length > 0 ? { actions: finalActions } : {}),
+        };
+
+        setAiMessages((prev) => [...prev, assistantMsg].slice(-MAX_AI_CHAT_MESSAGES));
+        setDirty(true);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        setAiError(err instanceof Error ? err.message : 'Failed to get AI response.');
+      } finally {
+        if (aiAbortRef.current === controller) {
+          aiAbortRef.current = null;
+        }
+        setAiSending(false);
+      }
+    },
+    [activeTab.id, aiMessages, aiSelection, aiSending, aiSettings, tabs]
+  );
+
+  const handleAskAiWithSelection = useCallback(() => {
+    const el = editorRef.current;
+    const selected =
+      el && el.selectionEnd > el.selectionStart
+        ? el.value.slice(el.selectionStart, el.selectionEnd)
+        : '';
+    if (selected) setAiSelection(selected);
+    setAiOpen(true);
+    window.requestAnimationFrame(() => aiInputRef.current?.focus());
+  }, []);
+
+  const handleClearAiChat = useCallback(() => {
+    setAiMessages([]);
+    setAiError(null);
+    setDirty(true);
+  }, []);
+
+  const updateAiScope = useCallback((scope: AiContextScope) => {
+    setAiSettings((prev) => ({ ...prev, contextScope: scope }));
+  }, []);
+
+  const updateAiSettings = useCallback((updater: (prev: AiSettings) => AiSettings) => {
+    setAiModelsError(null);
+    setAiSettings((prev) => {
+      const next = updater(prev);
+      if (next.provider !== prev.provider || next.baseUrl !== prev.baseUrl) {
+        setAiModels([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleFetchAiModels = useCallback(async () => {
+    aiModelsAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiModelsAbortRef.current = controller;
+    setAiFetchingModels(true);
+    setAiModelsError(null);
+    try {
+      const res = await fetchAiModels(aiSettings, controller.signal);
+      setAiModels(res.models);
+      if (res.models.length === 0) {
+        setAiModelsError('Provider returned an empty model list.');
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      setAiModelsError(err instanceof Error ? err.message : 'Failed to fetch models.');
+    } finally {
+      if (aiModelsAbortRef.current === controller) {
+        aiModelsAbortRef.current = null;
+      }
+      setAiFetchingModels(false);
+    }
+  }, [aiSettings]);
+
   // Global & configurable keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAiOpen((v) => !v);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -1299,6 +1566,12 @@ export function PadWorkspace({
         action: () => setFullWidth((w) => !w),
       },
       { id: 'theme', label: 'Toggle Light / Dark Theme', action: onToggleTheme },
+      {
+        id: 'toggle-ai',
+        label: aiOpen ? 'Hide AI Assistant' : 'Open AI Assistant',
+        shortcut: 'Cmd/Ctrl+J',
+        action: () => setAiOpen((v) => !v),
+      },
       { id: 'settings', label: 'Workspace Settings', action: () => setSettingsOpen(true) },
       {
         id: 'shortcuts',
@@ -1318,6 +1591,7 @@ export function PadWorkspace({
         : []),
     ],
     [
+      aiOpen,
       fullWidth,
       handleAddTab,
       handleFormatCurrentNote,
@@ -1482,6 +1756,22 @@ export function PadWorkspace({
                 <span className="hidden md:inline">Read</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setAiOpen((v) => !v)}
+              aria-pressed={aiOpen}
+              title="AI Assistant (Cmd/Ctrl+J)"
+              aria-label="Toggle AI Assistant"
+              className={`cursor-pointer inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors duration-150 ${
+                aiOpen
+                  ? 'bg-[var(--accent-soft)] text-[var(--fg)]'
+                  : 'text-[var(--fg-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]'
+              }`}
+            >
+              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">AI</span>
+            </button>
 
             <button
               type="button"
@@ -1978,6 +2268,7 @@ export function PadWorkspace({
                     onLinePrefix={runLinePrefix}
                     onInsertBlock={runInsertBlock}
                     onFormatNote={handleFormatCurrentNote}
+                    onAskAi={handleAskAiWithSelection}
                   />
                 </div>
               </div>
@@ -2046,6 +2337,37 @@ export function PadWorkspace({
             </div>
           </footer>
         </div>
+
+        <AiChatPanel
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          messages={aiMessages}
+          sending={aiSending}
+          error={aiError}
+          activeTab={activeTab}
+          tabs={tabs}
+          selectionText={aiSelection}
+          onClearSelection={() => setAiSelection('')}
+          settings={aiSettings}
+          onUpdateSettings={updateAiSettings}
+          serverStatus={aiServerStatus}
+          fetchedModels={aiModels}
+          fetchingModels={aiFetchingModels}
+          fetchModelsError={aiModelsError}
+          onFetchModels={() => void handleFetchAiModels()}
+          onChangeScope={updateAiScope}
+          onSend={(prompt) => void handleSendAiPrompt(prompt)}
+          onCancel={() => {
+            aiAbortRef.current?.abort();
+            setAiSending(false);
+          }}
+          onClearChat={handleClearAiChat}
+          onApplyAction={handleApplyAiAction}
+          onRevertAction={handleRevertAiAction}
+          onDismissAction={handleDismissAiAction}
+          onOpenAiSettings={() => setSettingsOpen(true)}
+          inputRef={aiInputRef}
+        />
       </div>
 
       <input
@@ -2160,6 +2482,26 @@ export function PadWorkspace({
               />
             </label>
           )}
+
+          <div className="border-t border-[var(--border)] pt-3">
+            <p className="text-[12px] font-semibold text-[var(--fg)]">AI Assistant</p>
+            <p className="mt-0.5 mb-2.5 text-[11.5px] text-[var(--fg-muted)]">
+              {aiServerStatus?.serverConfigured
+                ? `System/server key ready (${formatProviderLabel(aiServerStatus.defaultProvider)} · ${aiServerStatus.defaultModel}). Enter any API key below to override it.`
+                : 'Enter any OpenAI-compatible, Gemini, Anthropic, or OpenCode API key (stored only in this browser).'}
+            </p>
+
+            <AiConfigForm
+              idPrefix="modal-ai"
+              settings={aiSettings}
+              onChange={updateAiSettings}
+              serverStatus={aiServerStatus}
+              fetchedModels={aiModels}
+              fetchingModels={aiFetchingModels}
+              fetchModelsError={aiModelsError}
+              onFetchModels={() => void handleFetchAiModels()}
+            />
+          </div>
         </div>
       </Modal>
 
@@ -2175,6 +2517,7 @@ export function PadWorkspace({
           <div className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
             {[
               ['Command palette', 'Cmd/Ctrl + K'],
+              ['Toggle AI assistant', 'Cmd/Ctrl + J'],
               ['Save workspace', 'Cmd/Ctrl + S'],
               ['Lock workspace', 'Cmd/Ctrl + Shift + L'],
               ['Find in note', 'Cmd/Ctrl + F'],

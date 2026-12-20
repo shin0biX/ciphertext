@@ -5,10 +5,67 @@ export interface NoteTab {
   updatedAt: number;
 }
 
+export type AiProvider = 'opencode' | 'gemini' | 'anthropic' | 'openai';
+export type AiContextScope = 'active' | 'all' | 'none';
+export type AiActionStatus = 'pending' | 'applied' | 'reverted' | 'dismissed';
+
+export interface AiUpdateNoteAction {
+  id: string;
+  type: 'update_note';
+  tabId?: string;
+  mode: 'replace' | 'append' | 'prepend' | 'replace_text';
+  title?: string;
+  content?: string;
+  findText?: string;
+  replaceText?: string;
+  summary: string;
+  status: AiActionStatus;
+  previousSnapshot?: {
+    tabId: string;
+    title: string;
+    content: string;
+  };
+}
+
+export interface AiCreateNoteAction {
+  id: string;
+  type: 'create_note';
+  title: string;
+  content: string;
+  summary: string;
+  status: AiActionStatus;
+  createdTabId?: string;
+  previousActiveTabId?: string;
+}
+
+export interface AiRenameNoteAction {
+  id: string;
+  type: 'rename_note';
+  tabId?: string;
+  title: string;
+  summary: string;
+  status: AiActionStatus;
+  previousSnapshot?: {
+    tabId: string;
+    title: string;
+  };
+}
+
+export type AiNoteAction = AiUpdateNoteAction | AiCreateNoteAction | AiRenameNoteAction;
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  actions?: AiNoteAction[];
+}
+
 export interface PadPayload {
   version: 1;
   activeTabId: string;
   tabs: NoteTab[];
+  aiChat?: AiChatMessage[];
 }
 
 export interface EncryptedPadRecord {

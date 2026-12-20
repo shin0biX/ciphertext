@@ -9,6 +9,7 @@ import {
   MessageSquareQuote,
   Sparkles,
   Strikethrough,
+  Wand2,
 } from 'lucide-react';
 
 interface SelectionToolbarProps {
@@ -17,6 +18,7 @@ interface SelectionToolbarProps {
   onLinePrefix: (prefix: string) => void;
   onInsertBlock: (template: string, cursorOffset?: number) => void;
   onFormatNote: () => void;
+  onAskAi?: () => void;
 }
 
 export function SelectionToolbar({
@@ -25,6 +27,7 @@ export function SelectionToolbar({
   onLinePrefix,
   onInsertBlock,
   onFormatNote,
+  onAskAi,
 }: SelectionToolbarProps) {
   if (!visible) return null;
 
@@ -150,6 +153,19 @@ export function SelectionToolbar({
         <Sparkles className="h-3 w-3" aria-hidden="true" />
         <span>Format</span>
       </button>
+
+      {onAskAi && (
+        <button
+          type="button"
+          onClick={onAskAi}
+          title="Ask AI about selection"
+          aria-label="Ask AI"
+          className="cursor-pointer inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-[var(--fg)] transition-colors duration-150 hover:bg-[var(--surface-hover)]"
+        >
+          <Wand2 className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+          <span>Ask AI</span>
+        </button>
+      )}
     </div>
   );
 }

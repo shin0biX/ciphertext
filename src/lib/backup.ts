@@ -1,4 +1,5 @@
-import type { NoteTab, PadPayload } from './types';
+import { isValidAiAction, MAX_AI_CHAT_MESSAGES } from './crypto';
+import type { AiChatMessage, AiNoteAction, NoteTab, PadPayload } from './types';
 
 function makeUniqueId(seen: Set<string>): string {
   for (let i = 0; i < 20; i++) {
@@ -17,6 +18,30 @@ const MAX_BACKUP_CHARS = 2_000_000;
 const MAX_TABS = 500;
 const MAX_TITLE_LENGTH = 1_000;
 const MAX_CONTENT_LENGTH = 1_000_000;
+
+function parseAiChatBackup(raw: unknown): AiChatMessage[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const messages: AiChatMessage[] = [];
+  for (const item of raw.slice(-MAX_AI_CHAT_MESSAGES)) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    if ((m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') {
+      continue;
+    }
+    const validActions = Array.isArray(m.actions)
+      ? (m.actions.filter(isValidAiAction).slice(0, 20) as AiNoteAction[])
+      : undefined;
+    messages.push({
+      id: typeof m.id === 'string' && m.id ? m.id.slice(0, 100) : makeUniqueId(new Set()),
+      role: m.role,
+      content: m.content.slice(0, 100_000),
+      createdAt:
+        typeof m.createdAt === 'number' && Number.isFinite(m.createdAt) ? m.createdAt : Date.now(),
+      ...(validActions && validActions.length > 0 ? { actions: validActions } : {}),
+    });
+  }
+  return messages;
+}
 
 export function parseWorkspaceBackup(raw: string): PadPayload | null {
   if (typeof raw !== 'string' || raw.length > MAX_BACKUP_CHARS) return null;
@@ -69,5 +94,6 @@ export function parseWorkspaceBackup(raw: string): PadPayload | null {
       ? record.activeTabId
       : tabs[0].id;
 
-  return { version: 1, activeTabId, tabs };
+  const aiChat = parseAiChatBackup(record.aiChat);
+  return { version: 1, activeTabId, tabs, ...(aiChat ? { aiChat } : {}) };
 }

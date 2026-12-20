@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createPadStore, normalizeSlug, StorageError } from './storage.js';
+import { AiConfigError, fetchAiModels, getAiStatus, readSystemOpenCodeGoKey, runAiChat } from './ai.js';
 
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -44,6 +45,9 @@ export function createApp({
   distDir = path.join(process.cwd(), 'dist'),
   enableRateLimit = process.env.NODE_ENV === 'production',
   trustProxy = process.env.TRUST_PROXY === '1',
+  aiFetch = fetch,
+  aiEnv = process.env,
+  aiSystemKeyLoader = readSystemOpenCodeGoKey,
 } = {}) {
   const app = express();
   const store = createPadStore(dbPath);
@@ -86,16 +90,55 @@ export function createApp({
       legacyHeaders: false,
       message: { error: 'RATE_LIMITED', message: 'Too many write requests. Please slow down.' },
     });
+    const aiLimiter = rateLimit({
+      windowMs: 60 * 1000,
+      max: 25,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { error: 'RATE_LIMITED', message: 'Too many AI requests. Please wait a moment.' },
+    });
     app.use('/api', readLimiter);
     app.post('/api/pads/:slug', writeLimiter);
     app.put('/api/pads/:slug', writeLimiter);
     app.delete('/api/pads/:slug', writeLimiter);
+    app.post('/api/ai/chat', aiLimiter);
+    app.post('/api/ai/models', aiLimiter);
   }
 
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'cipherpad' });
+  });
+
+  app.get('/api/ai/status', (_req, res) => {
+    res.json(getAiStatus(aiEnv, { systemKeyLoader: aiSystemKeyLoader }));
+  });
+
+  app.post('/api/ai/models', async (req, res, next) => {
+    try {
+      const result = await fetchAiModels(req.body, {
+        env: aiEnv,
+        fetchImpl: aiFetch,
+        systemKeyLoader: aiSystemKeyLoader,
+      });
+      return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/ai/chat', async (req, res, next) => {
+    try {
+      const result = await runAiChat(req.body, {
+        env: aiEnv,
+        fetchImpl: aiFetch,
+        systemKeyLoader: aiSystemKeyLoader,
+      });
+      return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
   });
 
   app.get('/api/pads/:slug/exists', (req, res) => {
@@ -219,6 +262,12 @@ export function createApp({
         error: err.code,
         message: err.message,
         ...err.details,
+      });
+    }
+    if (err instanceof AiConfigError) {
+      return res.status(err.statusCode).json({
+        error: err.code,
+        message: err.message,
       });
     }
     if (err?.type === 'entity.too.large') {

@@ -125,6 +125,62 @@ export async function encryptPadPayload(
 const MAX_TABS = 200;
 const MAX_TITLE_LENGTH = 500;
 const MAX_CONTENT_LENGTH = 1_000_000;
+export const MAX_AI_CHAT_MESSAGES = 200;
+const MAX_AI_MESSAGE_CHARS = 100_000;
+
+export function isValidAiAction(item: unknown): boolean {
+  if (!item || typeof item !== 'object') return false;
+  const a = item as Record<string, unknown>;
+  if (typeof a.id !== 'string' || !a.id || a.id.length > 100) return false;
+  if (typeof a.summary !== 'string' || a.summary.length > 500) return false;
+  if (
+    a.status !== 'pending' &&
+    a.status !== 'applied' &&
+    a.status !== 'reverted' &&
+    a.status !== 'dismissed'
+  ) {
+    return false;
+  }
+  if (a.type === 'update_note') {
+    return (
+      (a.mode === 'replace' || a.mode === 'append' || a.mode === 'prepend' || a.mode === 'replace_text') &&
+      (a.title === undefined || (typeof a.title === 'string' && a.title.length <= MAX_TITLE_LENGTH)) &&
+      (a.content === undefined || (typeof a.content === 'string' && a.content.length <= MAX_CONTENT_LENGTH)) &&
+      (a.findText === undefined || (typeof a.findText === 'string' && a.findText.length <= MAX_CONTENT_LENGTH)) &&
+      (a.replaceText === undefined || (typeof a.replaceText === 'string' && a.replaceText.length <= MAX_CONTENT_LENGTH))
+    );
+  }
+  if (a.type === 'create_note') {
+    return (
+      typeof a.title === 'string' &&
+      a.title.length <= MAX_TITLE_LENGTH &&
+      typeof a.content === 'string' &&
+      a.content.length <= MAX_CONTENT_LENGTH
+    );
+  }
+  if (a.type === 'rename_note') {
+    return typeof a.title === 'string' && a.title.length <= MAX_TITLE_LENGTH;
+  }
+  return false;
+}
+
+function isValidAiChat(raw: unknown): boolean {
+  if (raw === undefined) return true;
+  if (!Array.isArray(raw) || raw.length > MAX_AI_CHAT_MESSAGES) return false;
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return false;
+    const msg = item as Record<string, unknown>;
+    if (typeof msg.id !== 'string' || !msg.id || msg.id.length > 100) return false;
+    if (msg.role !== 'user' && msg.role !== 'assistant') return false;
+    if (typeof msg.content !== 'string' || msg.content.length > MAX_AI_MESSAGE_CHARS) return false;
+    if (typeof msg.createdAt !== 'number' || !Number.isFinite(msg.createdAt)) return false;
+    if (msg.actions !== undefined) {
+      if (!Array.isArray(msg.actions) || msg.actions.length > 20) return false;
+      if (!msg.actions.every(isValidAiAction)) return false;
+    }
+  }
+  return true;
+}
 
 function isValidPayload(parsed: unknown): parsed is PadPayload {
   if (!parsed || typeof parsed !== 'object') return false;
@@ -149,6 +205,7 @@ function isValidPayload(parsed: unknown): parsed is PadPayload {
     if (typeof tab.updatedAt !== 'number' || !Number.isFinite(tab.updatedAt)) return false;
     ids.add(tab.id);
   }
+  if (!isValidAiChat(p.aiChat)) return false;
   return typeof p.activeTabId === 'string' && ids.has(p.activeTabId);
 }
 
