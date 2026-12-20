@@ -35,7 +35,6 @@ import {
   authorizeOpenCodeAccess,
   fetchAiModels,
   fetchAiStatus,
-  formatProviderLabel,
   getAiEditRanges,
   loadAiSettings,
   revertAiAction,
@@ -2793,24 +2792,18 @@ export function PadWorkspace({
         </div>
 
         {settingsSection === 'ai' && (
-          <div>
-            <p className="mb-2.5 text-[11.5px] text-[var(--fg-muted)]">
-              {aiServerStatus?.serverConfigured
-                ? `System/server key ready (${formatProviderLabel(aiServerStatus.defaultProvider)} · ${aiServerStatus.defaultModel}). Enter any API key below to override it.`
-                : 'Enter any OpenAI-compatible, Gemini, Anthropic, or OpenCode API key (stored only in this browser).'}
-            </p>
-
-            <AiConfigForm
-              idPrefix="modal-ai"
-              settings={aiSettings}
-              onChange={updateAiSettings}
-              serverStatus={aiServerStatus}
-              fetchedModels={aiModels}
-              fetchingModels={aiFetchingModels}
-              fetchModelsError={aiModelsError}
-              onFetchModels={() => void handleFetchAiModels()}
-            />
-          </div>
+          <AiConfigForm
+            idPrefix="modal-ai"
+            settings={aiSettings}
+            onChange={updateAiSettings}
+            serverStatus={aiServerStatus}
+            fetchedModels={aiModels}
+            fetchingModels={aiFetchingModels}
+            fetchModelsError={aiModelsError}
+            onFetchModels={() => void handleFetchAiModels()}
+            onUnlockOpenCode={handleUnlockOpenCode}
+            onLockOpenCode={handleLockOpenCode}
+          />
         )}
       </Modal>
 
