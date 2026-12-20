@@ -58,7 +58,7 @@ import {
   type EditResult,
 } from '../lib/formatter';
 import {   clearDraft, saveDraft } from '../lib/draft';
-import { highlightMatches } from '../lib/highlight';
+import { clearAiEditHighlights, highlightAiEditInPreview, highlightMatches } from '../lib/highlight';
 import {
   isMarkdownFile,
   markdownTitleFromFilename,
@@ -66,6 +66,7 @@ import {
   MAX_MARKDOWN_FILE_BYTES,
 } from '../lib/importFiles';
 import { recordRecentWorkspace } from '../lib/recent';
+import { clamp, startPointerDrag } from '../lib/resize';
 import { restoreTabFromTrash, type TrashEntry } from '../lib/trash';
 import type {
   AiChatMessage,
@@ -82,6 +83,7 @@ import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { FindInNoteBar } from './FindInNoteBar';
 import { Modal } from './Modal';
 import { PasswordInput } from './PasswordInput';
+import { ResizeHandle } from './ResizeHandle';
 import { SelectionToolbar } from './SelectionToolbar';
 import { Sidebar } from './Sidebar';
 import { ThemeToggle } from './ThemeToggle';
@@ -131,6 +133,10 @@ interface WorkspacePrefs {
   autoSave: boolean;
   autoFormatPaste: boolean;
   sidebarWidth: number;
+  aiWidth: number;
+  writeWidth: number;
+  readWidth: number;
+  splitRatio: number;
 }
 
 const DEFAULT_PREFS: WorkspacePrefs = {
@@ -140,6 +146,10 @@ const DEFAULT_PREFS: WorkspacePrefs = {
   autoSave: true,
   autoFormatPaste: true,
   sidebarWidth: 252,
+  aiWidth: 380,
+  writeWidth: 760,
+  readWidth: 760,
+  splitRatio: 0.5,
 };
 
 function loadPrefs(): WorkspacePrefs {
@@ -162,9 +172,25 @@ function loadPrefs(): WorkspacePrefs {
       autoFormatPaste:
         typeof p.autoFormatPaste === 'boolean' ? p.autoFormatPaste : DEFAULT_PREFS.autoFormatPaste,
       sidebarWidth:
-        typeof p.sidebarWidth === 'number' && p.sidebarWidth >= 200 && p.sidebarWidth <= 380
-          ? Math.round(p.sidebarWidth)
+        typeof p.sidebarWidth === 'number' && Number.isFinite(p.sidebarWidth)
+          ? clamp(Math.round(p.sidebarWidth), 180, 480)
           : DEFAULT_PREFS.sidebarWidth,
+      aiWidth:
+        typeof p.aiWidth === 'number' && Number.isFinite(p.aiWidth)
+          ? clamp(Math.round(p.aiWidth), 280, 760)
+          : DEFAULT_PREFS.aiWidth,
+      writeWidth:
+        typeof p.writeWidth === 'number' && Number.isFinite(p.writeWidth)
+          ? clamp(Math.round(p.writeWidth), 440, 1400)
+          : DEFAULT_PREFS.writeWidth,
+      readWidth:
+        typeof p.readWidth === 'number' && Number.isFinite(p.readWidth)
+          ? clamp(Math.round(p.readWidth), 440, 1400)
+          : DEFAULT_PREFS.readWidth,
+      splitRatio:
+        typeof p.splitRatio === 'number' && Number.isFinite(p.splitRatio)
+          ? clamp(p.splitRatio, 0.2, 0.8)
+          : DEFAULT_PREFS.splitRatio,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -255,6 +281,13 @@ export function PadWorkspace({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => loadPrefs().sidebarWidth);
+  const [aiWidth, setAiWidth] = useState(() => loadPrefs().aiWidth);
+  const [writeWidth, setWriteWidth] = useState(() => loadPrefs().writeWidth);
+  const [readWidth, setReadWidth] = useState(() => loadPrefs().readWidth);
+  const [splitRatio, setSplitRatio] = useState(() => loadPrefs().splitRatio);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [mode, setMode] = useState<EditorMode>('edit');
   const [writingFont, setWritingFont] = useState<WritingFont>(() => loadPrefs().writingFont);
@@ -289,6 +322,7 @@ export function PadWorkspace({
   const [aiSelection, setAiSelection] = useState('');
   const [aiEditHighlight, setAiEditHighlight] = useState<{
     tab: NoteTab;
+    beforeText: string;
     text: string;
     ranges: AiEditRange[];
   } | null>(null);
@@ -337,6 +371,11 @@ export function PadWorkspace({
   const menuRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const writeColumnRef = useRef<HTMLDivElement>(null);
+  const readColumnRef = useRef<HTMLDivElement>(null);
+  const proseRef = useRef<HTMLDivElement>(null);
+  const scrolledAiEditRef = useRef<typeof aiEditHighlight>(null);
   const savingRef = useRef(false);
   const timeoutsRef = useRef<Set<number>>(new Set());
 
@@ -390,12 +429,31 @@ export function PadWorkspace({
     try {
       window.localStorage.setItem(
         'cipherpad:prefs',
-        JSON.stringify({ writingFont, fontSize, fullWidth, autoSave, autoFormatPaste, sidebarWidth })
+        JSON.stringify({
+          writingFont,
+          fontSize,
+          fullWidth,
+          autoSave,
+          autoFormatPaste,
+          sidebarWidth,
+          aiWidth,
+          writeWidth,
+          readWidth,
+          splitRatio,
+        })
       );
     } catch {
       // ignore storage errors
     }
-  }, [writingFont, fontSize, fullWidth, autoSave, autoFormatPaste, sidebarWidth]);
+  }, [writingFont, fontSize, fullWidth, autoSave, autoFormatPaste, sidebarWidth, aiWidth, writeWidth, readWidth, splitRatio]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = () => setIsDesktop(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Network online/offline listeners
   useEffect(() => {
@@ -555,12 +613,30 @@ export function PadWorkspace({
     };
   }, [activeTab?.id, activeTab?.content, diagramsReady, mode, preview, previewSource, printRequest]);
 
-  // Highlight find-in-note matches in the preview after each render.
+  // Highlight AI edits and find-in-note matches in the Read preview after each render.
+  const visibleAiEdit = aiEditHighlight?.tab === activeTab ? aiEditHighlight : null;
   useEffect(() => {
     const container = previewContainerRef.current;
     if (!container) return;
-    highlightMatches(container, findHighlight?.query ?? '', findHighlight?.index ?? 0);
-  }, [renderedMarkdown, findHighlight, mode]);
+    highlightMatches(container, '', 0);
+    const prose = proseRef.current;
+    if (prose) clearAiEditHighlights(prose);
+
+    if (prose && visibleAiEdit && !printingNote && renderer && (mode === 'preview' || mode === 'split')) {
+      const beforeHtml = visibleAiEdit.beforeText
+        ? renderer(visibleAiEdit.beforeText, { theme, print: false }).html
+        : '';
+      const firstChange = highlightAiEditInPreview(prose, beforeHtml);
+      if (firstChange && scrolledAiEditRef.current !== visibleAiEdit) {
+        scrolledAiEditRef.current = visibleAiEdit;
+        firstChange.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      }
+    }
+
+    if (findHighlight?.query) {
+      highlightMatches(container, findHighlight.query, findHighlight.index);
+    }
+  }, [renderedMarkdown, visibleAiEdit, findHighlight, mode, theme, printingNote, renderer]);
 
   const stats = useMemo(() => {
     const text = activeTab?.content ?? '';
@@ -916,15 +992,16 @@ export function PadWorkspace({
 
   const showAiEdit = useCallback((before: NoteTab | undefined, after: NoteTab | undefined, action?: AiNoteAction) => {
     if (!after || before?.content === after.content) return;
+    const beforeText = before?.content.replace(/\r\n?/g, '\n') ?? '';
     const text = after.content.replace(/\r\n?/g, '\n');
-    const ranges = getAiEditRanges(before?.content.replace(/\r\n?/g, '\n') ?? '', text, action);
+    const ranges = getAiEditRanges(beforeText, text, action);
     if (!ranges.length) return;
-    setAiEditHighlight({ tab: after, text, ranges });
-    setMode((current) => current === 'preview' ? 'edit' : current);
+    setAiEditHighlight({ tab: after, beforeText, text, ranges });
+    setPreviewContent({ tabId: after.id, content: after.content });
+    setMode((current) => (current === 'split' ? 'split' : 'preview'));
     if (window.matchMedia('(max-width: 767px)').matches) setAiOpen(false);
   }, []);
 
-  const visibleAiEdit = aiEditHighlight?.tab === activeTab ? aiEditHighlight : null;
   useLayoutEffect(() => {
     const editor = editorRef.current;
     const highlight = aiEditHighlightRef.current;
@@ -973,6 +1050,10 @@ export function PadWorkspace({
       setAiError(null);
       setTabs(res.tabs);
       setActiveTabId(res.activeTabId);
+      const revertedTab = res.tabs.find((tab) => tab.id === res.activeTabId);
+      if (revertedTab) {
+        setPreviewContent({ tabId: revertedTab.id, content: revertedTab.content });
+      }
       setAiEditHighlight(null);
       updateAiActionState(messageId, actionId, () => res.action);
       setDirty(true);
@@ -1244,28 +1325,92 @@ export function PadWorkspace({
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
-  // Sidebar drag resize
-  const handleSidebarResizeKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    const delta = e.key === 'ArrowRight' ? 16 : -16;
-    setSidebarWidth((w) => Math.min(380, Math.max(200, w + delta)));
+  // Pane resize handlers
+  const startSidebarResize = (e: React.PointerEvent) => {
+    const startW = sidebarWidth;
+    startPointerDrag(e, {
+      axis: 'x',
+      onDelta: (delta) => setSidebarWidth(clamp(Math.round(startW + delta), 180, 480)),
+    });
   };
 
-  const startSidebarResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = sidebarWidth;
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(380, Math.max(200, startW + (ev.clientX - startX)));
-      setSidebarWidth(next);
+  const startAiResize = (e: React.PointerEvent) => {
+    const startW = aiWidth;
+    startPointerDrag(e, {
+      axis: 'x',
+      onDelta: (delta) => setAiWidth(clamp(Math.round(startW - delta), 280, 760)),
+    });
+  };
+
+  const startSplitResize = (e: React.PointerEvent) => {
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const axis = isDesktop ? 'x' : 'y';
+    const total = axis === 'x' ? rect.width : rect.height;
+    if (total <= 0) return;
+    const startRatio = splitRatio;
+    startPointerDrag(e, {
+      axis,
+      onDelta: (delta) => setSplitRatio(clamp(startRatio + delta / total, 0.2, 0.8)),
+    });
+  };
+
+  const renderColumnResizeHandles = (
+    columnRef: React.RefObject<HTMLDivElement | null>,
+    width: number,
+    setWidth: React.Dispatch<React.SetStateAction<number>>,
+    label: string,
+  ) => {
+    const startEdgeResize = (edge: -1 | 1) => (e: React.PointerEvent) => {
+      const startW = columnRef.current?.getBoundingClientRect().width ?? width;
+      startPointerDrag(e, {
+        axis: 'x',
+        onDelta: (delta) => {
+          setFullWidth(false);
+          setWidth(clamp(Math.round(startW + edge * delta * 2), 440, 1400));
+        },
+      });
     };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+    const stepColumn = (delta: number) => {
+      setFullWidth(false);
+      setWidth((w) => clamp(w + delta, 440, 1400));
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    const resetColumn = () => {
+      setFullWidth(false);
+      setWidth(DEFAULT_PREFS.writeWidth);
+    };
+
+    return (
+      <>
+        <ResizeHandle
+          orientation="vertical"
+          label={`Resize ${label} width`}
+          value={width}
+          min={440}
+          max={1400}
+          step={24}
+          onStartDrag={startEdgeResize(-1)}
+          onStep={(d) => stepColumn(-d)}
+          onReset={resetColumn}
+          className="hidden md:flex absolute inset-y-4 -left-2 z-10 w-3 cursor-col-resize items-center justify-center"
+          lineClassName="h-12 w-0.5 rounded-full bg-transparent transition-colors group-hover:bg-[var(--accent)]/45 group-focus-visible:bg-[var(--accent)]/60"
+        />
+        <ResizeHandle
+          orientation="vertical"
+          label={`Resize ${label} width`}
+          value={width}
+          min={440}
+          max={1400}
+          step={24}
+          onStartDrag={startEdgeResize(1)}
+          onStep={stepColumn}
+          onReset={resetColumn}
+          className="hidden md:flex absolute inset-y-4 -right-2 z-10 w-3 cursor-col-resize items-center justify-center"
+          lineClassName="h-12 w-0.5 rounded-full bg-transparent transition-colors group-hover:bg-[var(--accent)]/45 group-focus-visible:bg-[var(--accent)]/60"
+        />
+      </>
+    );
   };
 
   const handleContentChange = (nextContent: string) => {
@@ -2186,7 +2331,8 @@ export function PadWorkspace({
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onStartResize={startSidebarResize}
-          onResizeKeyDown={handleSidebarResizeKeyDown}
+          onStepResize={(delta) => setSidebarWidth((w) => clamp(w + delta, 180, 480))}
+          onResetResize={() => setSidebarWidth(DEFAULT_PREFS.sidebarWidth)}
         />
 
         {/* Editor & Preview Column */}
@@ -2215,23 +2361,30 @@ export function PadWorkspace({
 
           <main className="relative flex min-h-0 flex-1 overflow-hidden print:block print:overflow-visible">
             <div
-              className={`grid h-full w-full print:block print:h-auto ${
-                mode === 'split' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-              }`}
+              ref={splitContainerRef}
+              className="flex h-full w-full flex-col md:flex-row print:block print:h-auto"
             >
               {(mode === 'edit' || mode === 'split') && (
                 <div
-                  className={`flex h-full min-h-0 min-w-0 flex-col overflow-y-auto ${
+                  style={
                     mode === 'split'
-                      ? 'border-b border-[var(--border)] md:border-b-0 md:border-r'
-                      : ''
+                      ? ({ '--split-size': `${splitRatio * 100}%` } as React.CSSProperties)
+                      : undefined
+                  }
+                  className={`flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto ${
+                    mode === 'split'
+                      ? 'h-[var(--split-size)] shrink-0 md:h-full md:w-[var(--split-size)]'
+                      : 'h-full flex-1'
                   }`}
                 >
                   <div
-                    className={`mx-auto flex w-full flex-1 flex-col px-5 pt-6 pb-16 sm:px-8 sm:pt-8 ${
-                      fullWidth || mode === 'split' ? 'max-w-none' : 'max-w-[760px]'
+                    ref={writeColumnRef}
+                    style={mode === 'split' || fullWidth ? undefined : { maxWidth: `${writeWidth}px` }}
+                    className={`relative mx-auto flex w-full flex-1 flex-col px-5 pt-6 pb-16 sm:px-8 sm:pt-8 ${
+                      fullWidth || mode === 'split' ? 'max-w-none' : ''
                     }`}
                   >
+                    {mode === 'edit' && renderColumnResizeHandles(writeColumnRef, writeWidth, setWriteWidth, 'Write')}
                     {/* Editable Note Title */}
                     <input
                       type="text"
@@ -2298,17 +2451,36 @@ export function PadWorkspace({
                 </div>
               )}
 
+              {mode === 'split' && (
+                <ResizeHandle
+                  orientation={isDesktop ? 'vertical' : 'horizontal'}
+                  label="Resize split panes"
+                  value={Math.round(splitRatio * 100)}
+                  min={20}
+                  max={80}
+                  step={3}
+                  onStartDrag={startSplitResize}
+                  onStep={(delta) => setSplitRatio((r) => clamp(Number((r + delta / 100).toFixed(3)), 0.2, 0.8))}
+                  onReset={() => setSplitRatio(0.5)}
+                  className="relative flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center bg-[var(--border)]/60 transition-colors hover:bg-[var(--accent)]/30 focus-visible:bg-[var(--accent)]/40 md:h-full md:w-1.5 md:cursor-col-resize"
+                  lineClassName="h-px w-8 rounded-full bg-[var(--fg-muted)]/45 group-hover:bg-[var(--accent)]/75 md:h-8 md:w-px"
+                />
+              )}
+
               {(mode === 'preview' || mode === 'split') && (
                 <div
                   ref={previewContainerRef}
                   onClick={handlePreviewClick}
-                  className="h-full min-w-0 overflow-y-auto px-5 py-6 sm:px-8 sm:py-8 print:h-auto print:overflow-visible print:px-0 print:py-0"
+                  className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-6 sm:px-8 sm:py-8 print:h-auto print:overflow-visible print:px-0 print:py-0"
                 >
                   <div
-                    className={`mx-auto print:max-w-none ${
-                      fullWidth || mode === 'split' ? 'max-w-none' : 'max-w-[760px]'
+                    ref={readColumnRef}
+                    style={mode === 'split' || fullWidth ? undefined : { maxWidth: `${readWidth}px` }}
+                    className={`relative mx-auto min-h-full print:min-h-0 print:max-w-none ${
+                      fullWidth || mode === 'split' ? 'max-w-none' : ''
                     }`}
                   >
+                    {mode === 'preview' && renderColumnResizeHandles(readColumnRef, readWidth, setReadWidth, 'Read')}
                     {mode === 'preview' && (
                       <h1 className="mb-4 text-[24px] font-semibold tracking-tight text-[var(--fg)]">
                         {activeTab.title || 'Untitled'}
@@ -2320,6 +2492,7 @@ export function PadWorkspace({
                       </p>
                     ) : activeTab.content.trim() ? (
                       <div
+                        ref={proseRef}
                         className={proseClassName}
                         style={editorStyle}
                         dangerouslySetInnerHTML={{ __html: renderedMarkdown }}
@@ -2417,6 +2590,10 @@ export function PadWorkspace({
         <AiChatPanel
           open={aiOpen}
           theme={theme}
+          width={aiWidth}
+          onStartResize={startAiResize}
+          onStepResize={(delta) => setAiWidth((w) => clamp(w + delta, 280, 760))}
+          onResetResize={() => setAiWidth(DEFAULT_PREFS.aiWidth)}
           onClose={() => setAiOpen(false)}
           messages={aiMessages}
           sending={aiSending}

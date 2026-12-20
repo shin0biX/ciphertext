@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { formatNotePreview } from '../lib/formatter';
 import type { NoteTab } from '../lib/types';
+import { ResizeHandle } from './ResizeHandle';
 
 interface SidebarProps {
   slug: string;
@@ -33,8 +34,9 @@ interface SidebarProps {
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
   onCloseMobile: () => void;
-  onStartResize: (e: React.MouseEvent) => void;
-  onResizeKeyDown: (e: React.KeyboardEvent) => void;
+  onStartResize: (e: React.PointerEvent) => void;
+  onStepResize: (delta: number) => void;
+  onResetResize: () => void;
 }
 
 function formatShortTime(ts: number): string {
@@ -70,7 +72,8 @@ export function Sidebar({
   onOpenShortcuts,
   onCloseMobile,
   onStartResize,
-  onResizeKeyDown,
+  onStepResize,
+  onResetResize,
 }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -472,17 +475,16 @@ export function Sidebar({
           className="relative hidden h-full shrink-0 border-r border-[var(--border)] md:block print:hidden"
         >
           {sidebarContent}
-          <div
-            role="separator"
-            tabIndex={0}
-            aria-orientation="vertical"
-            aria-label="Resize sidebar (Arrow keys)"
-            aria-valuenow={width}
-            aria-valuemin={200}
-            aria-valuemax={380}
-            onMouseDown={onStartResize}
-            onKeyDown={onResizeKeyDown}
-            className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-[var(--accent)]/35 focus-visible:bg-[var(--accent)]/50 focus-visible:outline-none"
+          <ResizeHandle
+            orientation="vertical"
+            label="Resize sidebar"
+            value={width}
+            min={180}
+            max={480}
+            onStartDrag={onStartResize}
+            onStep={onStepResize}
+            onReset={onResetResize}
+            className="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-[var(--accent)]/35 focus-visible:bg-[var(--accent)]/50"
           />
         </aside>
       )}

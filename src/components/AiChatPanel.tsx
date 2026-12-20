@@ -15,12 +15,18 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import { clamp, startPointerDrag } from '../lib/resize';
 import type { AiChatMessage, AiContextScope, AiNoteAction, NoteTab, ThemeMode } from '../lib/types';
 import AiChatMarkdown from './AiChatMarkdown';
+import { ResizeHandle } from './ResizeHandle';
 
 interface AiChatPanelProps {
   open: boolean;
   theme: ThemeMode;
+  width: number;
+  onStartResize: (e: React.PointerEvent) => void;
+  onStepResize: (delta: number) => void;
+  onResetResize: () => void;
   onClose: () => void;
   messages: AiChatMessage[];
   sending: boolean;
@@ -189,6 +195,10 @@ function ActionCard({
 export function AiChatPanel({
   open,
   theme,
+  width,
+  onStartResize,
+  onStepResize,
+  onResetResize,
   onClose,
   messages,
   sending,
@@ -210,6 +220,7 @@ export function AiChatPanel({
   inputRef,
 }: AiChatPanelProps) {
   const [draft, setDraft] = useState('');
+  const [composerHeight, setComposerHeight] = useState(42);
   const localInputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const effectiveInputRef = inputRef ?? localInputRef;
@@ -260,11 +271,31 @@ export function AiChatPanel({
     },
   ];
 
+  const startComposerResize = (e: React.PointerEvent) => {
+    const startH = composerHeight;
+    startPointerDrag(e, {
+      axis: 'y',
+      onDelta: (delta) => setComposerHeight(clamp(Math.round(startH - delta), 42, 260)),
+    });
+  };
+
   return (
     <aside
       aria-label="AI Assistant"
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-[var(--border)] bg-[var(--sidebar)] shadow-popover md:static md:z-auto md:w-[370px] lg:w-[400px] md:shrink-0 md:shadow-none print:hidden"
+      style={{ '--ai-width': `${width}px` } as React.CSSProperties}
+      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col border-l border-[var(--border)] bg-[var(--sidebar)] shadow-popover md:relative md:inset-auto md:z-auto md:w-[var(--ai-width)] md:max-w-[70vw] md:shrink-0 md:shadow-none print:hidden"
     >
+      <ResizeHandle
+        orientation="vertical"
+        label="Resize AI chat panel"
+        value={width}
+        min={280}
+        max={760}
+        onStartDrag={onStartResize}
+        onStep={(delta) => onStepResize(-delta)}
+        onReset={onResetResize}
+        className="hidden md:block absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-[var(--accent)]/35 focus-visible:bg-[var(--accent)]/50"
+      />
       {/* Header */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--toolbar)] px-3">
         <div className="flex items-center gap-1.5">
@@ -439,7 +470,18 @@ export function AiChatPanel({
       </div>
 
       {/* Composer */}
-      <div className="shrink-0 border-t border-[var(--border)] bg-[var(--toolbar)] p-2.5">
+      <div className="relative shrink-0 border-t border-[var(--border)] bg-[var(--toolbar)] p-2.5">
+        <ResizeHandle
+          orientation="horizontal"
+          label="Resize chat input"
+          value={composerHeight}
+          min={42}
+          max={260}
+          onStartDrag={startComposerResize}
+          onStep={(delta) => setComposerHeight((h) => clamp(h - delta, 42, 260))}
+          onReset={() => setComposerHeight(42)}
+          className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize transition-colors hover:bg-[var(--accent)]/35 focus-visible:bg-[var(--accent)]/50"
+        />
         {selectionText.trim() && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--fg-muted)]">
             <span className="truncate">
@@ -465,7 +507,8 @@ export function AiChatPanel({
             rows={2}
             placeholder="Ask anything or tell AI to edit your note..."
             aria-label="Message AI assistant"
-            className="max-h-36 min-h-[42px] w-full resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 focus:outline-none"
+            style={{ height: `${composerHeight}px` }}
+            className="min-h-[42px] max-h-[260px] w-full resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 focus:outline-none"
           />
           {sending ? (
             <button

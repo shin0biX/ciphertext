@@ -537,6 +537,37 @@ body {
   content: '';
 }
 
+mark.ai-edit-read-highlight {
+  background: color-mix(in srgb, var(--ok) 24%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding-inline: 1px;
+  box-decoration-break: clone;
+}
+
+.ai-edit-read-block-highlight {
+  outline: 2px solid color-mix(in srgb, var(--ok) 65%, transparent);
+  outline-offset: 2px;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border-radius: 5px;
+}
+
+.ai-edit-read-checkbox-highlight {
+  outline: 2px solid color-mix(in srgb, var(--ok) 75%, transparent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.ai-edit-read-deletion {
+  display: inline-block;
+  inline-size: 2px;
+  block-size: 1.05em;
+  margin-inline: 1px;
+  border-radius: 1px;
+  background: var(--danger);
+  vertical-align: text-bottom;
+}
+
 mark.find-highlight {
   background: rgba(250, 204, 21, 0.35);
   color: inherit;
@@ -582,6 +613,20 @@ mark.find-highlight-active {
 
   .prose-cipher a {
     text-decoration: underline;
+  }
+
+  mark.ai-edit-read-highlight,
+  .ai-edit-read-block-highlight {
+    background: transparent !important;
+    outline: none !important;
+  }
+
+  .ai-edit-read-checkbox-highlight {
+    outline: none !important;
+  }
+
+  .ai-edit-read-deletion {
+    display: none !important;
   }
 
   .prose-cipher .mermaid-diagram > img {

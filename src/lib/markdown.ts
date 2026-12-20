@@ -2,6 +2,7 @@ import DOMPurify from 'dompurify';
 import katex from 'katex';
 import { Marked, type TokenizerAndRendererExtension } from 'marked';
 import type { MermaidConfig } from 'mermaid';
+import { hashDiagramSource } from './highlight';
 import type { ThemeMode } from './types';
 
 const CALLOUT_LABELS: Record<string, string> = {
@@ -533,7 +534,7 @@ export function prepareMarkdownPreview(
           });
           // Render as an image to keep diagram markup and styles outside the note DOM.
           const image = `<img alt="Mermaid diagram" width="${width}" height="${height}" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
-          if (!chat) return `<figure class="mermaid-diagram${print ? ' mermaid-diagram-print' : ''}">${image}</figure>`;
+          if (!chat) return `<figure class="mermaid-diagram${print ? ' mermaid-diagram-print' : ''}" data-diagram-hash="${hashDiagramSource(source)}">${image}</figure>`;
           const tall = height > 256 && height > width * 1.4;
           const diagramId = `cipherpad-chat-diagram-${nonce}-${index}`;
           const inlineToggle = tall || width > 420
