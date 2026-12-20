@@ -1,3 +1,4 @@
+import { diffWordsWithSpace } from 'diff';
 import { ApiError } from './api';
 import type {
   AiChatMessage,
@@ -205,6 +206,67 @@ export interface ActionExecutionResult {
   activeTabId: string;
   action: AiNoteAction;
   error?: string;
+}
+
+export interface AiEditRange {
+  start: number;
+  end: number;
+}
+
+export function getAiEditRanges(before: string, after: string, action?: AiNoteAction): AiEditRange[] {
+  if (before === after) return [];
+
+  let offset = 0;
+  if (action?.type === 'update_note') {
+    if (action.mode === 'append') {
+      return [{ start: before.trimEnd().length, end: after.length }];
+    }
+    if (action.mode === 'prepend') {
+      return [{ start: 0, end: after.length - before.trimStart().length }];
+    }
+    if (action.mode === 'replace_text') {
+      const find = action.findText?.replace(/\r\n?/g, '\n') ?? '';
+      const start = before.indexOf(find);
+      const replacementLength = find.length + after.length - before.length;
+      if (find && start !== -1) {
+        offset = start;
+        before = find;
+        after = after.slice(start, start + replacementLength);
+      }
+    }
+  }
+
+  const parts = diffWordsWithSpace(before, after, { timeout: 40 });
+  if (!parts) {
+    let start = 0;
+    let end = after.length;
+    while (start < end && before[start] === after[start]) start++;
+    let oldEnd = before.length;
+    while (oldEnd > start && end > start && before[oldEnd - 1] === after[end - 1]) {
+      oldEnd--;
+      end--;
+    }
+    return [{ start: offset + start, end: offset + end }];
+  }
+
+  const ranges: AiEditRange[] = [];
+  let change: AiEditRange | undefined;
+  for (const part of parts) {
+    if (!part.added && !part.removed) {
+      offset += part.value.length;
+      change = undefined;
+      continue;
+    }
+    if (!change) {
+      change = { start: offset, end: offset };
+      ranges.push(change);
+    }
+    if (part.added) {
+      offset += part.value.length;
+      change.end = offset;
+    }
+  }
+  return ranges;
 }
 
 export function applyAiAction(

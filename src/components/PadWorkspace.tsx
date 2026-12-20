@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -35,10 +35,12 @@ import {
   fetchAiModels,
   fetchAiStatus,
   formatProviderLabel,
+  getAiEditRanges,
   loadAiSettings,
   revertAiAction,
   saveAiSettings,
   sendAiChat,
+  type AiEditRange,
   type AiModelOption,
   type AiServerStatus,
   type AiSettings,
@@ -285,6 +287,11 @@ export function PadWorkspace({
   const [aiSending, setAiSending] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiSelection, setAiSelection] = useState('');
+  const [aiEditHighlight, setAiEditHighlight] = useState<{
+    tab: NoteTab;
+    text: string;
+    ranges: AiEditRange[];
+  } | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettings>(loadAiSettings);
   const [aiServerStatus, setAiServerStatus] = useState<AiServerStatus | null>(null);
   const [aiModels, setAiModels] = useState<AiModelOption[]>([]);
@@ -325,6 +332,7 @@ export function PadWorkspace({
   const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false);
 
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const aiEditHighlightRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -407,6 +415,7 @@ export function PadWorkspace({
     setActiveTabId(initialPayload.activeTabId);
     setAiMessages(initialPayload.aiChat ?? []);
     setAiError(null);
+    setAiEditHighlight(null);
     setVersion(initialVersion);
     setLastUpdatedAt(initialUpdatedAt);
     setDirty(initialDirty);
@@ -901,6 +910,27 @@ export function PadWorkspace({
     []
   );
 
+  const showAiEdit = useCallback((before: NoteTab | undefined, after: NoteTab | undefined, action?: AiNoteAction) => {
+    if (!after || before?.content === after.content) return;
+    const text = after.content.replace(/\r\n?/g, '\n');
+    const ranges = getAiEditRanges(before?.content.replace(/\r\n?/g, '\n') ?? '', text, action);
+    if (!ranges.length) return;
+    setAiEditHighlight({ tab: after, text, ranges });
+    setMode((current) => current === 'preview' ? 'edit' : current);
+    if (window.matchMedia('(max-width: 767px)').matches) setAiOpen(false);
+  }, []);
+
+  const visibleAiEdit = aiEditHighlight?.tab === activeTab ? aiEditHighlight : null;
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    const highlight = aiEditHighlightRef.current;
+    const firstChange = highlight?.querySelector('mark');
+    if (!visibleAiEdit || !editor || !highlight || !firstChange) return;
+    const changeTop = firstChange.getBoundingClientRect().top - highlight.getBoundingClientRect().top;
+    editor.scrollTop = highlight.scrollTop + changeTop - editor.clientHeight / 3;
+    highlight.scrollTop = editor.scrollTop;
+  }, [visibleAiEdit, mode]);
+
   const handleApplyAiAction = useCallback(
     (messageId: string, actionId: string) => {
       const msg = aiMessages.find((m) => m.id === messageId);
@@ -915,11 +945,14 @@ export function PadWorkspace({
       setAiError(null);
       setTabs(res.tabs);
       setActiveTabId(res.activeTabId);
+      if (res.action.type !== 'rename_note') {
+        showAiEdit(tabs.find((tab) => tab.id === res.activeTabId), res.tabs.find((tab) => tab.id === res.activeTabId), res.action);
+      }
       updateAiActionState(messageId, actionId, () => res.action);
       setDirty(true);
       showTempNotice(res.action.summary);
     },
-    [activeTab.id, aiMessages, showTempNotice, tabs, updateAiActionState]
+    [activeTab.id, aiMessages, showAiEdit, showTempNotice, tabs, updateAiActionState]
   );
 
   const handleRevertAiAction = useCallback(
@@ -936,6 +969,7 @@ export function PadWorkspace({
       setAiError(null);
       setTabs(res.tabs);
       setActiveTabId(res.activeTabId);
+      setAiEditHighlight(null);
       updateAiActionState(messageId, actionId, () => res.action);
       setDirty(true);
       showTempNotice('Reverted AI edit');
@@ -988,7 +1022,8 @@ export function PadWorkspace({
 
         let finalActions = result.actions ?? [];
         if (aiSettings.autoApply && finalActions.length > 0) {
-          let nextTabs = tabsRef.current;
+          const originalTabs = tabsRef.current;
+          let nextTabs = originalTabs;
           let nextActiveId = activeTabIdRef.current;
           const processed: AiNoteAction[] = [];
           for (const action of finalActions) {
@@ -1003,6 +1038,11 @@ export function PadWorkspace({
           }
           setTabs(nextTabs);
           setActiveTabId(nextActiveId);
+          showAiEdit(
+            originalTabs.find((tab) => tab.id === nextActiveId),
+            nextTabs.find((tab) => tab.id === nextActiveId),
+            processed.length === 1 ? processed[0] : undefined,
+          );
           finalActions = processed;
         }
 
@@ -1026,7 +1066,7 @@ export function PadWorkspace({
         setAiSending(false);
       }
     },
-    [activeTab.id, aiMessages, aiSelection, aiSending, aiSettings, tabs]
+    [activeTab.id, aiMessages, aiSelection, aiSending, aiSettings, showAiEdit, tabs]
   );
 
   const handleAskAiWithSelection = useCallback(() => {
@@ -2196,29 +2236,55 @@ export function PadWorkspace({
                     <label htmlFor="cipherpad-editor" className="sr-only">
                       Note body for {activeTab.title}
                     </label>
-                    <textarea
-                      ref={editorRef}
-                      id="cipherpad-editor"
-                      value={activeTab.content}
-                      onChange={(e) => handleContentChange(e.target.value)}
-                      onPaste={handleEditorPaste}
-                      onKeyDown={handleEditorKeyDown}
-                      onSelect={updateSelectionState}
-                      onKeyUp={updateSelectionState}
-                      onMouseUp={updateSelectionState}
-                      onBlur={() => {
-                        // Delay clearing so clicks on SelectionToolbar succeed cleanly
-                        window.setTimeout(() => {
-                          if (document.activeElement !== editorRef.current) {
-                            setHasSelection(false);
+                    <div className="relative flex min-h-[320px] flex-1">
+                      {visibleAiEdit && (
+                        <div
+                          ref={aiEditHighlightRef}
+                          aria-hidden="true"
+                          style={editorStyle}
+                          className={`ai-edit-highlight ${editorFontFamilyClass}`}
+                        >
+                          {visibleAiEdit.ranges.map(({ start, end }, index, ranges) => (
+                            <span key={start}>
+                              {visibleAiEdit.text.slice(ranges[index - 1]?.end ?? 0, start)}
+                              <mark className={start === end ? 'ai-edit-deletion' : undefined}>
+                                {visibleAiEdit.text.slice(start, end)}
+                              </mark>
+                            </span>
+                          ))}
+                          {visibleAiEdit.text.slice(visibleAiEdit.ranges.at(-1)?.end)}
+                          {'\u200b'}
+                        </div>
+                      )}
+                      <textarea
+                        ref={editorRef}
+                        id="cipherpad-editor"
+                        value={activeTab.content}
+                        onChange={(e) => handleContentChange(e.target.value)}
+                        onPaste={handleEditorPaste}
+                        onKeyDown={handleEditorKeyDown}
+                        onSelect={updateSelectionState}
+                        onKeyUp={updateSelectionState}
+                        onMouseUp={updateSelectionState}
+                        onScroll={(e) => {
+                          if (aiEditHighlightRef.current) {
+                            aiEditHighlightRef.current.scrollTop = e.currentTarget.scrollTop;
                           }
-                        }, 150);
-                      }}
-                      placeholder="Start writing or paste Obsidian / LaTeX notes..."
-                      spellCheck
-                      style={editorStyle}
-                      className={`min-h-[320px] w-full flex-1 resize-none bg-transparent text-[var(--fg)] placeholder:text-[var(--fg-muted)]/45 focus:outline-none ${editorFontFamilyClass}`}
-                    />
+                        }}
+                        onBlur={() => {
+                          // Delay clearing so clicks on SelectionToolbar succeed cleanly
+                          window.setTimeout(() => {
+                            if (document.activeElement !== editorRef.current) {
+                              setHasSelection(false);
+                            }
+                          }, 150);
+                        }}
+                        placeholder="Start writing or paste Obsidian / LaTeX notes..."
+                        spellCheck
+                        style={editorStyle}
+                        className={`relative w-full flex-1 resize-none bg-transparent text-[var(--fg)] placeholder:text-[var(--fg-muted)]/45 focus:outline-none [scrollbar-gutter:stable] ${editorFontFamilyClass}`}
+                      />
+                    </div>
                   </div>
                 </div>
               )}

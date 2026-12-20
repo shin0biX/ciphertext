@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAiAction, revertAiAction } from './ai';
+import { applyAiAction, getAiEditRanges, revertAiAction } from './ai';
 import { decryptPadPayload, derivePadSecrets, encryptPadPayload, generateSalt } from './crypto';
 import type { AiNoteAction, NoteTab, PadPayload } from './types';
 
@@ -8,6 +8,29 @@ describe('AI note action helpers', () => {
     { id: 't1', title: 'Architecture', content: '# Overview\nDraft notes.', updatedAt: 1 },
     { id: 't2', title: 'Tasks', content: '- [ ] First task', updatedAt: 2 },
   ];
+
+  it('highlights separate changes and marks the location of deleted text', () => {
+    const before = 'Move Monday to the calendar.\nKeep this line.\nSet red as the color.\nRemove this line.';
+    const after = 'Move Friday to the calendar.\nKeep this line.\nSet blue as the color.\n';
+    const ranges = getAiEditRanges(before, after);
+    expect(ranges.map(({ start, end }) => after.slice(start, end))).toEqual(['Friday', 'blue', '']);
+    expect(ranges.at(-1)).toEqual({ start: after.length, end: after.length });
+  });
+
+  it('highlights the occurrence changed by a targeted edit', () => {
+    const before = 'Ship next week. Ship next week.';
+    const action: AiNoteAction = {
+      id: 'edit',
+      type: 'update_note',
+      mode: 'replace_text',
+      findText: 'next week',
+      replaceText: 'Friday',
+      summary: 'Update delivery date',
+      status: 'pending',
+    };
+    const res = applyAiAction([{ ...initialTabs[0], content: before }], 't1', action);
+    expect(getAiEditRanges(before, res.tabs[0].content, res.action)).toEqual([{ start: 5, end: 11 }]);
+  });
 
   it('replaces, appends, and reverts note edits cleanly', () => {
     const appendAction: AiNoteAction = {

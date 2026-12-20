@@ -12,6 +12,7 @@
     "test": "node --test server/server.test.js && vitest run"
   },
   "dependencies": {
+    "diff": "^8.0.4",
     "dompurify": "^3.2.6",
     "express": "^5.1.0",
     "express-rate-limit": "^8.7.6",

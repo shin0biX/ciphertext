@@ -382,6 +382,35 @@ body {
   font-size: 0.85em;
 }
 
+.ai-edit-highlight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  pointer-events: none;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.ai-edit-highlight mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--ok) 30%, transparent);
+  border-radius: 2px;
+}
+
+.ai-edit-highlight .ai-edit-deletion {
+  position: relative;
+}
+
+.ai-edit-highlight .ai-edit-deletion::after {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 2px;
+  background: var(--danger);
+  content: '';
+}
+
 mark.find-highlight {
   background: rgba(250, 204, 21, 0.35);
   color: inherit;
