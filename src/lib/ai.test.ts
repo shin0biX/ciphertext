@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { applyAiAction, getAiEditRanges, loadAiSettings, revertAiAction, saveAiSettings } from './ai';
+import {
+  applyAiAction,
+  getAiEditRanges,
+  loadAiSettings,
+  revertAiAction,
+  saveAiSettings,
+  scrubStoredAiSecrets,
+} from './ai';
 import { decryptPadPayload, derivePadSecrets, encryptPadPayload, generateSalt } from './crypto';
 import type { AiNoteAction, NoteTab, PadPayload } from './types';
 
@@ -192,6 +199,29 @@ describe('AI note action helpers', () => {
     expect(loaded.apiKey).toBe('');
     expect(loaded.accessPassword).toBe('');
     expect(loaded.model).toBe('gpt-test');
+    window.localStorage.clear();
+  });
+
+  it('scrubs legacy plaintext secrets from stored AI settings on startup', () => {
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      'cipherpad:ai-settings',
+      JSON.stringify({
+        provider: 'openai',
+        apiKey: 'sk-old-plaintext',
+        accessPassword: 'old-access-password',
+        model: 'gpt-kept',
+        baseUrl: '',
+        autoApply: false,
+        contextScope: 'active',
+        reasoningEffort: 'auto',
+      })
+    );
+    scrubStoredAiSecrets();
+    const stored = window.localStorage.getItem('cipherpad:ai-settings') ?? '';
+    expect(stored).toContain('gpt-kept');
+    expect(stored).not.toContain('sk-old-plaintext');
+    expect(stored).not.toContain('old-access-password');
     window.localStorage.clear();
   });
 

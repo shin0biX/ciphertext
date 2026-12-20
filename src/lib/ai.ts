@@ -130,6 +130,19 @@ export function saveAiSettings(settings: AiSettings): void {
   }
 }
 
+/**
+ * Removes legacy plaintext secrets from localStorage at app start while keeping
+ * non-secret AI preferences such as the selected model.
+ */
+export function scrubStoredAiSecrets(): void {
+  try {
+    if (!window.localStorage.getItem(AI_SETTINGS_STORAGE_KEY)) return;
+    saveAiSettings(loadAiSettings());
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 async function requestAiApi<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: 'no-store', ...init });
   const data = await res.json().catch(() => ({}));
