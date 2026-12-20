@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
 import { Marked, type TokenizerAndRendererExtension } from 'marked';
+import type { MermaidConfig } from 'mermaid';
 import type { ThemeMode } from './types';
 
 const CALLOUT_LABELS: Record<string, string> = {
@@ -431,7 +432,7 @@ interface MarkdownPreview {
 
 export function prepareMarkdownPreview(
   markdown: string,
-  { chat = false, theme = 'light' }: { chat?: boolean; theme?: ThemeMode } = {},
+  { chat = false, theme = 'light', print = false }: { chat?: boolean; theme?: ThemeMode; print?: boolean } = {},
 ): MarkdownPreview {
   const nonce = randomNonce();
   const diagrams: string[] = [];
@@ -457,30 +458,50 @@ export function prepareMarkdownPreview(
         return fill(sources.map((_, index) => failedDiagram(index, 'Mermaid renderer could not load.')));
       }
 
+      const dark = theme === 'dark';
+      const background = dark ? '#0c1016' : '#10151d';
+      const diagramConfig: MermaidConfig = {
+        theme: print ? 'neutral' : 'neo-dark',
+        securityLevel: 'strict',
+        secure: [
+          'secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
+          'theme', 'themeVariables', 'look', 'darkMode',
+        ],
+        ...(!print && {
+          themeVariables: {
+            darkMode: true,
+            background,
+            embedBkg: background,
+            mainBkg: '#1a222d',
+            nodeBorder: '#63758c',
+            nodeTextColor: '#f0f4fa',
+            radius: '10px',
+            dropShadow: 'none',
+            primaryColor: '#1a222d',
+            primaryTextColor: '#f0f4fa',
+            primaryBorderColor: '#63758c',
+            secondaryColor: '#14251f',
+            secondaryBorderColor: '#438c6a',
+            textColor: '#f0f4fa',
+            lineColor: '#aab8cc',
+            edgeLabelBackground: background,
+            actorBkg: '#1a222d',
+            actorBorder: '#63758c',
+            actorTextColor: '#f0f4fa',
+            actorLineColor: '#63758c',
+            signalColor: '#aab8cc',
+            signalTextColor: '#f0f4fa',
+          },
+        }),
+      };
       const blocks = await Promise.all(diagrams.map(async (source, index) => {
         try {
-          const dark = theme === 'dark';
           const { svg, width, height } = await mermaid.render(`cipherpad-${nonce}-${index}`, source, {
-            config: chat ? {
-              theme: 'base',
-              securityLevel: 'strict',
-              themeVariables: {
-                darkMode: true,
-                background: dark ? '#171c26' : '#202938',
-                primaryColor: dark ? '#293449' : '#313f56',
-                primaryTextColor: '#eef3ff',
-                textColor: '#eef3ff',
-                primaryBorderColor: '#7c91b5',
-                mainBkg: dark ? '#293449' : '#313f56',
-                nodeBorder: '#7c91b5',
-                lineColor: '#a9bce0',
-                edgeLabelBackground: dark ? '#171c26' : '#202938',
-              },
-            } : { theme: 'neutral', securityLevel: 'strict' },
+            config: diagramConfig,
           });
           // Render as an image to keep diagram markup and styles outside the note DOM.
           const image = `<img alt="Mermaid diagram" width="${width}" height="${height}" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
-          if (!chat) return `<figure class="mermaid-diagram">${image}</figure>`;
+          if (!chat) return `<figure class="mermaid-diagram${print ? ' mermaid-diagram-print' : ''}">${image}</figure>`;
           const tall = height > 256 && height > width * 1.4;
           const diagramId = `cipherpad-chat-diagram-${nonce}-${index}`;
           const inlineToggle = tall || width > 420

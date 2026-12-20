@@ -23,7 +23,7 @@ export function WorkspacePrint({ tabs, proseClassName, proseStyle, onFinish }: W
     async function prepareNotes() {
       const { prepareMarkdownPreview } = await import('../lib/markdown');
       const rendered = await Promise.all(tabs.map(async ({ id, title, content }) => {
-        const preview = prepareMarkdownPreview(content);
+        const preview = prepareMarkdownPreview(content, { print: true });
         const html = preview.renderDiagrams ? await preview.renderDiagrams() : preview.html;
         return { id, title, html };
       }));

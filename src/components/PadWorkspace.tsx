@@ -510,9 +510,10 @@ export function PadWorkspace({
     ? previewContent.content
     : activeTab?.content ?? '';
   const previewVisible = mode !== 'edit';
+  const printingNote = printRequest !== null;
   const preview = useMemo(
-    () => previewVisible && renderer ? renderer(previewSource) : null,
-    [previewVisible, renderer, previewSource]
+    () => previewVisible && renderer ? renderer(previewSource, { theme, print: printingNote }) : null,
+    [previewVisible, renderer, previewSource, theme, printingNote]
   );
   const [diagramPreview, setDiagramPreview] = useState<{ preview: typeof preview; html: string } | null>(null);
   useEffect(() => {
@@ -543,8 +544,11 @@ export function PadWorkspace({
     ) ?? [];
     void Promise.allSettled(Array.from(diagrams, (image) => image.decode())).then(() => {
       if (cancelled) return;
-      setPrintRequest(null);
-      window.print();
+      try {
+        window.print();
+      } finally {
+        setPrintRequest(null);
+      }
     });
     return () => {
       cancelled = true;

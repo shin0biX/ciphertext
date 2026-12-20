@@ -15,8 +15,8 @@
   --fg: #202124;
   --fg-muted: #73757d;
   --border: #e4e4e8;
-  --chat-diagram-bg: #202938;
-  --chat-diagram-grid: #344257;
+  --diagram-bg: #10151d;
+  --diagram-grid: #253142;
   --accent: #202124;
   --accent-hover: #36383d;
   --on-accent: #ffffff;
@@ -40,8 +40,8 @@
   --fg: #ededef;
   --fg-muted: #929298;
   --border: #303034;
-  --chat-diagram-bg: #171c26;
-  --chat-diagram-grid: #2a3649;
+  --diagram-bg: #0c1016;
+  --diagram-grid: #202b39;
   --accent: #ededef;
   --accent-hover: #d6d6da;
   --on-accent: #19191b;
@@ -370,8 +370,13 @@ body {
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: 7px;
-  background: #fff;
+  background: var(--diagram-bg);
+  print-color-adjust: exact;
   break-inside: avoid;
+}
+
+.prose-cipher .mermaid-diagram-print {
+  background: #fff;
 }
 
 .prose-cipher .mermaid-diagram > img {
@@ -453,12 +458,12 @@ body {
 }
 
 .diagram-canvas {
-  background: radial-gradient(circle, var(--chat-diagram-grid) 1px, transparent 1px) center / 14px 14px var(--chat-diagram-bg);
+  background: radial-gradient(circle, var(--diagram-grid) 1px, transparent 1px) center / 14px 14px var(--diagram-bg);
 }
 
 .chat-diagram-preview {
   padding: 0.65rem;
-  background: var(--chat-diagram-bg);
+  background: var(--diagram-bg);
 }
 
 .chat-diagram-preview > img {
@@ -484,7 +489,7 @@ body {
   position: absolute;
   inset: auto 0 0;
   height: 2.5rem;
-  background: linear-gradient(transparent, var(--chat-diagram-bg));
+  background: linear-gradient(transparent, var(--diagram-bg));
   pointer-events: none;
   content: '';
 }

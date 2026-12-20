@@ -132,6 +132,33 @@ describe('Mermaid Markdown preview', () => {
     expect(container.textContent).toContain('DNS finds the destination.');
     expect(container.querySelector('code.language-text')?.textContent).toContain('flowchart LR');
   });
+
+  it('applies the dark palette to sequence diagrams in notes and chat, with a neutral print version', async () => {
+    const content = [
+      '```mermaid',
+      '%%{init: {"theme":"neutral","themeVariables":{"actorBkg":"#ffffff"}}}%%',
+      'sequenceDiagram',
+      '    participant Client',
+      '    participant Server',
+      '    Client->>Server: SYN',
+      '    Server-->>Client: SYN-ACK',
+      '    Client->>Server: ACK',
+      '```',
+    ].join('\n');
+    const container = document.createElement('div');
+    for (const chat of [false, true]) {
+      const preview = prepareMarkdownPreview(content, { chat, theme: 'dark' });
+      container.innerHTML = await preview.renderDiagrams!();
+      const svg = decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '');
+      expect(svg).toContain('SYN-ACK');
+      expect(svg).toContain('#1a222d');
+      expect(svg).toContain('#f0f4fa');
+    }
+    const print = prepareMarkdownPreview(content, { print: true });
+    container.innerHTML = await print.renderDiagrams!();
+    expect(container.querySelector('.mermaid-diagram-print img')).not.toBeNull();
+    expect(decodeURIComponent(container.querySelector('img')?.getAttribute('src') ?? '')).not.toContain('#1a222d');
+  });
 });
 
 describe('Obsidian note formatting and rendering', () => {
