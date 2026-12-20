@@ -858,6 +858,36 @@ describe('CipherPad AI API', () => {
     }
   });
 
+  it('redacts API keys from provider error messages', async () => {
+    const secret = 'oc_secret_key_1234567890';
+    await assert.rejects(
+      runAiChat(
+        {
+          messages: [{ role: 'user', content: 'hi' }],
+          providerConfig: { accessPassword: 'gate-password' },
+        },
+        {
+          env: {
+            NODE_ENV: 'production',
+            OPENCODE_API_KEY: secret,
+            OPENCODE_ACCESS_PASSWORD: 'gate-password',
+          },
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ error: { message: `Incorrect API key provided: ${secret}` } }),
+              { status: 401, headers: { 'Content-Type': 'application/json' } }
+            ),
+        }
+      ),
+      (err) => {
+        assert.equal(err.statusCode, 401);
+        assert.ok(!err.message.includes(secret));
+        assert.ok(err.message.includes('[redacted]'));
+        return true;
+      }
+    );
+  });
+
   it('defaults to OpenCode Go and requires configured passwords in production', async () => {
     const pwFile = path.join(tmpDistDir, 'opencode-passwords.txt');
     fs.writeFileSync(pwFile, '# Alice\nalice-secret-1\n\n# Bob\nbob-secret-2\n', 'utf8');

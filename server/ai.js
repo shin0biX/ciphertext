@@ -725,10 +725,27 @@ function normalizeToolAction(name, rawArgs) {
   return null;
 }
 
-async function parseProviderJson(res, fallbackMsg) {
+export function sanitizeProviderError(rawMessage, secrets = []) {
+  let message = typeof rawMessage === 'string' ? rawMessage : '';
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.length >= 4) {
+      message = message.split(secret).join('[redacted]');
+    }
+  }
+  message = message
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/\b(sk-ant-[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]+|AIza[0-9A-Za-z_-]+|oc_[A-Za-z0-9_-]+)\b/g, '[redacted]');
+  return message.slice(0, 300);
+}
+
+async function parseProviderJson(res, fallbackMsg, secrets = []) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const errMsg = data?.error?.message || data?.message || `${fallbackMsg} (${res.status}).`;
+    const rawMessage = data?.error?.message || data?.message || `${fallbackMsg} (${res.status}).`;
+    const errMsg = sanitizeProviderError(
+      typeof rawMessage === 'string' ? rawMessage : fallbackMsg,
+      secrets
+    );
     throw new AiConfigError(
       res.status >= 400 && res.status < 500 ? res.status : 502,
       'AI_PROVIDER_ERROR',
@@ -792,7 +809,7 @@ async function callGemini({ apiKey, model, systemPrompt, messages, effort, fetch
     signal: AbortSignal.timeout(effort ? REASONING_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
   });
 
-  const data = await parseProviderJson(res, 'Gemini request failed');
+  const data = await parseProviderJson(res, 'Gemini request failed', [apiKey]);
   const parts = data?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) {
     throw new AiConfigError(502, 'AI_PROVIDER_ERROR', 'Gemini returned an empty response.');
@@ -850,7 +867,7 @@ async function callAnthropic({ apiKey, model, baseUrl, systemPrompt, messages, e
     signal: AbortSignal.timeout(effort ? REASONING_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
   });
 
-  const data = await parseProviderJson(res, 'Anthropic request failed');
+  const data = await parseProviderJson(res, 'Anthropic request failed', [apiKey]);
   const contentBlocks = data?.content;
   if (!Array.isArray(contentBlocks)) {
     throw new AiConfigError(502, 'AI_PROVIDER_ERROR', 'Anthropic returned an empty response.');
@@ -922,7 +939,7 @@ async function callOpenAiCompatible({
     signal: AbortSignal.timeout(effort ? REASONING_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
   });
 
-  const data = await parseProviderJson(res, 'AI provider request failed');
+  const data = await parseProviderJson(res, 'AI provider request failed', [apiKey]);
   const message = data?.choices?.[0]?.message;
   if (!message) {
     throw new AiConfigError(502, 'AI_PROVIDER_ERROR', 'AI provider returned an empty response.');
@@ -976,7 +993,7 @@ export async function fetchAiModels(
       headers: { 'x-goog-api-key': config.apiKey },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const data = await parseProviderJson(res, 'Failed to fetch Gemini models');
+    const data = await parseProviderJson(res, 'Failed to fetch Gemini models', [config.apiKey]);
     const rawModels = Array.isArray(data.models) ? data.models : [];
     const models = rawModels
       .filter(
@@ -1011,7 +1028,7 @@ export async function fetchAiModels(
       },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const data = await parseProviderJson(res, 'Failed to fetch Anthropic models');
+    const data = await parseProviderJson(res, 'Failed to fetch Anthropic models', [config.apiKey]);
     const rawModels = Array.isArray(data.data) ? data.data : [];
     const models = rawModels
       .filter((m) => typeof m?.id === 'string' && m.id.trim())
@@ -1037,7 +1054,7 @@ export async function fetchAiModels(
     headers: buildOpenAiHeaders(config.provider, config.apiKey, config.baseUrl),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const data = await parseProviderJson(res, 'Failed to fetch models');
+  const data = await parseProviderJson(res, 'Failed to fetch models', [config.apiKey]);
   const rawModels = Array.isArray(data.data) ? data.data : [];
   const models = rawModels
     .filter((m) => typeof m?.id === 'string' && m.id.trim())
