@@ -64,6 +64,7 @@ import {
 import { buildNotesZip } from '../lib/exportNotes';
 import { normalizeFolder } from '../lib/folders';
 import {
+  applyHighlight,
   formatNotePreview,
   formatObsidianNote,
   insertBlockTemplate,
@@ -72,6 +73,7 @@ import {
   wrapSelection,
   type EditResult,
 } from '../lib/formatter';
+import { HIGHLIGHT_COLORS, type HighlightColor } from '../lib/highlightColors';
 import {   clearDraft, saveDraft } from '../lib/draft';
 import { clearAiEditHighlights, highlightAiEditInPreview, highlightMatches } from '../lib/highlight';
 import {
@@ -316,6 +318,7 @@ export function PadWorkspace({
 
   // Contextual UI state
   const [hasSelection, setHasSelection] = useState(false);
+  const [previewSelection, setPreviewSelection] = useState('');
   const [showFormatToolbar, setShowFormatToolbar] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -1642,6 +1645,16 @@ export function PadWorkspace({
     [activeTab.content, applyEditResult]
   );
 
+  const runHighlight = useCallback(
+    (color: HighlightColor) => {
+      const el = editorRef.current;
+      const start = el?.selectionStart ?? activeTab.content.length;
+      const end = el?.selectionEnd ?? activeTab.content.length;
+      applyEditResult(applyHighlight(activeTab.content, start, end, color));
+    },
+    [activeTab.content, applyEditResult]
+  );
+
   const runLinePrefix = useCallback(
     (prefix: string) => {
       const el = editorRef.current;
@@ -1719,7 +1732,7 @@ export function PadWorkspace({
       return; // Let global Cmd+K open Command Palette
     } else if (e.shiftKey && key === 'h') {
       e.preventDefault();
-      runWrap('==', '==', 'highlight');
+      runHighlight('yellow');
     }
   };
 
@@ -1728,6 +1741,52 @@ export function PadWorkspace({
     if (!el) return;
     setHasSelection(el.selectionStart !== el.selectionEnd);
   };
+
+  // Track text selected in the rendered Read preview so it can be highlighted in place.
+  useEffect(() => {
+    if (mode === 'edit') {
+      setPreviewSelection('');
+      return;
+    }
+    const updatePreviewSelection = () => {
+      const container = previewContainerRef.current;
+      const selection = window.getSelection();
+      if (!container || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+        setPreviewSelection('');
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      if (!container.contains(range.commonAncestorContainer)) {
+        setPreviewSelection('');
+        return;
+      }
+      setPreviewSelection(selection.toString().trim());
+    };
+    document.addEventListener('selectionchange', updatePreviewSelection);
+    return () => document.removeEventListener('selectionchange', updatePreviewSelection);
+  }, [mode, activeTab.id]);
+
+  const applyPreviewHighlight = useCallback(
+    (color: HighlightColor) => {
+      const selected = previewSelection.trim();
+      if (!selected) return;
+      const index = activeTab.content.indexOf(selected);
+      if (index === -1) {
+        showTempNotice('Could not match that selection to the note text. Highlight it in Write mode.');
+        return;
+      }
+      const result = applyHighlight(activeTab.content, index, index + selected.length, color);
+      const now = Date.now();
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTab.id ? { ...t, content: result.text, updatedAt: now } : t))
+      );
+      setDirty(true);
+      window.getSelection()?.removeAllRanges();
+      setPreviewSelection('');
+      showTempNotice(`Highlighted in ${color}`);
+    },
+    [activeTab.content, activeTab.id, previewSelection, showTempNotice]
+  );
 
   const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = (e.target as HTMLElement).closest('a[data-wikilink]') as HTMLAnchorElement | null;
@@ -2754,11 +2813,44 @@ export function PadWorkspace({
                   <SelectionToolbar
                     visible
                     onWrap={runWrap}
+                    onHighlight={runHighlight}
                     onLinePrefix={runLinePrefix}
                     onInsertBlock={runInsertBlock}
                     onFormatNote={handleFormatCurrentNote}
                     onAskAi={handleAskAiWithSelection}
                   />
+                </div>
+              </div>
+            )}
+
+            {/* Highlight toolbar for text selected in the Read preview */}
+            {previewSelection && mode !== 'edit' && !hasSelection && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3 print:hidden">
+                <div
+                  role="toolbar"
+                  aria-label="Highlight selected text"
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="pointer-events-auto flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1 shadow-popover"
+                >
+                  <span className="inline-flex h-7 shrink-0 items-center px-1.5 text-[11.5px] font-medium text-[var(--fg-muted)]">
+                    Highlight
+                  </span>
+                  {HIGHLIGHT_COLORS.map((color) => (
+                    <button
+                      key={color.id}
+                      type="button"
+                      onClick={() => applyPreviewHighlight(color.id)}
+                      title={`Highlight selected text ${color.label}`}
+                      aria-label={`Highlight selected text ${color.label}`}
+                      className="cursor-pointer inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors duration-150 hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                    >
+                      <span
+                        className="h-4 w-4 rounded-full border border-black/15 shadow-xs"
+                        style={{ backgroundColor: color.swatch }}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

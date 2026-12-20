@@ -1,3 +1,4 @@
+import { HIGHLIGHT_COLORS, type HighlightColor } from '../lib/highlightColors';
 import {
   Bold,
   CheckSquare,
@@ -15,6 +16,7 @@ import {
 interface SelectionToolbarProps {
   visible: boolean;
   onWrap: (before: string, after?: string, placeholder?: string) => void;
+  onHighlight: (color: HighlightColor) => void;
   onLinePrefix: (prefix: string) => void;
   onInsertBlock: (template: string, cursorOffset?: number) => void;
   onFormatNote: () => void;
@@ -24,6 +26,7 @@ interface SelectionToolbarProps {
 export function SelectionToolbar({
   visible,
   onWrap,
+  onHighlight,
   onLinePrefix,
   onInsertBlock,
   onFormatNote,
@@ -56,15 +59,34 @@ export function SelectionToolbar({
       >
         <Italic className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        onClick={() => onWrap('==', '==', 'highlight')}
-        title="Highlight ==text== (Cmd/Ctrl+Shift+H)"
-        aria-label="Highlight"
-        className="cursor-pointer inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)]"
+      <span
+        title="Highlight text"
+        className="inline-flex h-7 shrink-0 items-center pl-1 pr-0.5 text-[var(--fg-muted)]"
       >
         <Highlighter className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
+      </span>
+      <div role="group" aria-label="Highlight color" className="flex shrink-0 items-center gap-0.5">
+        {HIGHLIGHT_COLORS.map((color) => (
+          <button
+            key={color.id}
+            type="button"
+            onClick={() => onHighlight(color.id)}
+            title={
+              color.id === 'yellow'
+                ? 'Highlight yellow (Cmd/Ctrl+Shift+H)'
+                : `Highlight ${color.label}`
+            }
+            aria-label={`Highlight ${color.label}`}
+            className="cursor-pointer inline-flex h-7 w-6 shrink-0 items-center justify-center rounded-md transition-colors duration-150 hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            <span
+              className="h-3.5 w-3.5 rounded-full border border-black/15 shadow-xs"
+              style={{ backgroundColor: color.swatch }}
+              aria-hidden="true"
+            />
+          </button>
+        ))}
+      </div>
       <button
         type="button"
         onClick={() => onWrap('~~', '~~', 'strikethrough')}

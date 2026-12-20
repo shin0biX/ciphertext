@@ -47,6 +47,57 @@ export function wrapSelection(
   };
 }
 
+import { highlightMarkers, type HighlightColor } from './highlightColors';
+
+/**
+ * Wraps selected text in a colored highlight. If the selection is already
+ * highlighted, it recolors it, or removes the highlight when the color matches.
+ */
+export function applyHighlight(
+  text: string,
+  selStart: number,
+  selEnd: number,
+  color: HighlightColor,
+  placeholder = 'highlight'
+): EditResult {
+  const { before, after } = highlightMarkers(color);
+  const prefix = text.slice(0, selStart);
+  const openMatch = prefix.match(/(==(?:\{[a-z]+\})?)$/);
+  const hasExisting = Boolean(openMatch && text.slice(selEnd, selEnd + after.length) === after);
+
+  if (selStart === selEnd && !hasExisting) {
+    const nextText = prefix + before + placeholder + after + text.slice(selStart);
+    return {
+      text: nextText,
+      selectionStart: selStart + before.length,
+      selectionEnd: selStart + before.length + placeholder.length,
+    };
+  }
+
+  let replaceStart = selStart;
+  let replaceEnd = selEnd;
+  if (hasExisting && openMatch) {
+    replaceStart = selStart - openMatch[0].length;
+    replaceEnd = selEnd + after.length;
+    if (openMatch[0] === before) {
+      const inner = text.slice(selStart, selEnd);
+      return {
+        text: text.slice(0, replaceStart) + inner + text.slice(replaceEnd),
+        selectionStart: replaceStart,
+        selectionEnd: replaceStart + inner.length,
+      };
+    }
+  }
+
+  const selected = text.slice(selStart, selEnd);
+  const nextText = text.slice(0, replaceStart) + before + selected + after + text.slice(replaceEnd);
+  return {
+    text: nextText,
+    selectionStart: replaceStart + before.length,
+    selectionEnd: replaceStart + before.length + selected.length,
+  };
+}
+
 export function toggleLinePrefix(
   text: string,
   selStart: number,
@@ -287,7 +338,7 @@ export function formatNotePreview(content: string): string {
     }
 
     // Unwrap inline formatting & math markers
-    line = line.replace(/==([^=]+)==/g, '$1');
+    line = line.replace(/==(?:\{[a-z]+\})?([^=]+)==/g, '$1');
     line = line.replace(/\*\*([^*]+)\*\*/g, '$1');
     line = line.replace(/__([^_]+)__/g, '$1');
     line = line.replace(/~~([^~]+)~~/g, '$1');

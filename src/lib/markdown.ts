@@ -3,6 +3,7 @@ import katex from 'katex';
 import { Marked, type TokenizerAndRendererExtension } from 'marked';
 import type { MermaidConfig } from 'mermaid';
 import { hashDiagramSource } from './highlight';
+import { isHighlightColor } from './highlightColors';
 import type { ThemeMode } from './types';
 
 const CALLOUT_LABELS: Record<string, string> = {
@@ -206,17 +207,23 @@ const obsidianHighlightExtension: TokenizerAndRendererExtension = {
     return src.indexOf('==');
   },
   tokenizer(src) {
-    const match = src.match(/^==([^\n=]+?)==/);
+    const match = src.match(/^==(?:\{([a-z]+)\})?((?:(?!==)[^\n])+?)==/);
     if (!match) return undefined;
+    const color = match[1];
+    if (color && !isHighlightColor(color)) return undefined;
+    const text = match[2];
     return {
       type: 'obsidianHighlight',
       raw: match[0],
-      text: match[1],
-      tokens: this.lexer.inlineTokens(match[1]),
+      text,
+      ...(color ? { color } : {}),
+      tokens: this.lexer.inlineTokens(text),
     };
   },
   renderer(token) {
-    return `<mark class="obsidian-mark">${this.parser.parseInline(token.tokens ?? [])}</mark>`;
+    const color = (token as { color?: unknown }).color;
+    const colorAttr = isHighlightColor(color) ? ` data-color="${color}"` : '';
+    return `<mark class="obsidian-mark"${colorAttr}>${this.parser.parseInline(token.tokens ?? [])}</mark>`;
   },
 };
 
@@ -391,6 +398,7 @@ function parseSafeMarkdown(markdown: string, ctx: MarkdownRenderContext): string
     ADD_ATTR: [
       'data-callout',
       'data-tone',
+      'data-color',
       'data-wikilink',
       'data-tag',
       'target',

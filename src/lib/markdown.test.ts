@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  applyHighlight,
   formatNotePreview,
   formatObsidianNote,
   looksLikeObsidianOrMarkdown,
@@ -21,7 +22,7 @@ describe('Obsidian Markdown renderer & formatter', () => {
       '',
       '# Daily Brief',
       '',
-      'Remember ==client-side encryption== and link [[Architecture|Arch Doc]] #vault/v1.',
+      'Remember ==client-side encryption== and =={green}colored notes== and link [[Architecture|Arch Doc]] #vault/v1.',
       '',
       '> [!warning] Backup Key',
       '> Never lose your passphrase.',
@@ -35,6 +36,7 @@ describe('Obsidian Markdown renderer & formatter', () => {
     expect(html).toContain('Project Alpha');
     expect(html).toContain('security, notes');
     expect(html).toContain('<mark class="obsidian-mark">client-side encryption</mark>');
+    expect(html).toContain('<mark class="obsidian-mark" data-color="green">colored notes</mark>');
     expect(html).toContain('data-wikilink="Architecture"');
     expect(html).toContain('[[Arch Doc]]');
     expect(html).toContain('data-tag="vault/v1"');
@@ -42,6 +44,21 @@ describe('Obsidian Markdown renderer & formatter', () => {
     expect(html).toContain('data-tone="warn"');
     expect(html).toContain('Backup Key');
     expect(html).toContain('type="checkbox"');
+  });
+
+  it('ignores unknown highlight colors and strips color syntax from previews', () => {
+    expect(renderSafeMarkdown('=={red}not a supported color==')).not.toContain('obsidian-mark');
+    expect(formatNotePreview('A =={blue}blue note== here')).toBe('A blue note here');
+  });
+
+  it('applies, recolors, and removes colored highlights', () => {
+    const wrapped = applyHighlight('hello world', 6, 11, 'blue');
+    expect(wrapped.text).toBe('hello =={blue}world==');
+    const recolored = applyHighlight(wrapped.text, wrapped.selectionStart, wrapped.selectionEnd, 'pink');
+    expect(recolored.text).toBe('hello =={pink}world==');
+    const removed = applyHighlight(recolored.text, recolored.selectionStart, recolored.selectionEnd, 'pink');
+    expect(removed.text).toBe('hello world');
+    expect(applyHighlight('hello world', 6, 11, 'yellow').text).toBe('hello ==world==');
   });
 
   it('sanitizes dangerous HTML and does not transform highlights inside code blocks', () => {
