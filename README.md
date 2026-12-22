@@ -2,6 +2,8 @@
 
 A zero-knowledge, client-side encrypted workspace modeled after ProtectedText, built with React, Vite, Tailwind CSS, Express, and SQLite (`node:sqlite`).
 
+🌐 **Live:** [vault.shin0bix.dev](https://vault.shin0bix.dev/)
+
 ## Features
 
 - **Zero-knowledge encryption:** Keys are derived locally in the browser using `PBKDF2-HMAC-SHA256` (310,000 iterations) and payloads are encrypted with `AES-256-GCM`, bound to the workspace slug via Additional Authenticated Data (`cipherpad:v1:<slug>`).
