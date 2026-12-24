@@ -31,6 +31,7 @@ interface SidebarProps {
   width: number;
   searchQuery: string;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  searchShortcut?: string;
   onSearchChange: (q: string) => void;
   onSelectTab: (id: string) => void;
   onCreateTab: () => void;
@@ -63,6 +64,19 @@ function formatShortTime(ts: number): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+function formatShortcutLabel(combo: string): string {
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+  return combo
+    .split('+')
+    .map((part) => {
+      if (part === 'Mod') return isMac ? '⌘' : 'Ctrl';
+      if (part === 'Shift') return isMac ? '⇧' : 'Shift';
+      if (part === 'Alt') return isMac ? '⌥' : 'Alt';
+      return part;
+    })
+    .join(isMac ? '' : '+');
+}
+
 export function Sidebar({
   slug,
   tabs,
@@ -72,6 +86,7 @@ export function Sidebar({
   width,
   searchQuery,
   searchInputRef,
+  searchShortcut = 'Mod+Shift+F',
   onSearchChange,
   onSelectTab,
   onCreateTab,
@@ -303,7 +318,7 @@ export function Sidebar({
         }}
         className={`group relative rounded-md px-2.5 py-2 transition-colors duration-150 ${
           isActive
-            ? 'bg-[var(--surface)] shadow-xs ring-1 ring-[var(--border)]'
+            ? 'bg-[var(--accent-soft)]'
             : 'hover:bg-[var(--surface-hover)]/70'
         } ${draggingId === tab.id ? 'opacity-50' : ''} ${
           dragOverId === tab.id && draggingId !== tab.id ? 'ring-2 ring-[var(--accent)]' : ''
@@ -311,7 +326,7 @@ export function Sidebar({
       >
         {isActive && (
           <span
-            className="absolute inset-y-2 left-0 w-[2.5px] rounded-r bg-[var(--accent)]"
+            className="absolute inset-y-1.5 left-0 w-[2px] rounded-none bg-[var(--accent)]"
             aria-hidden="true"
           />
         )}
@@ -349,11 +364,11 @@ export function Sidebar({
                 >
                   {tab.title || 'Untitled'}
                 </span>
-                <span className="shrink-0 text-[10.5px] text-[var(--fg-muted)]">
+                <span className="shrink-0 font-mono text-[10px] text-[var(--fg-muted)]">
                   {formatShortTime(tab.updatedAt)}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-[11.5px] text-[var(--fg-muted)]">
+              <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[var(--fg-muted)]">
                 {previews.get(tab.id) ?? formatNotePreview(tab.content)}
               </p>
             </button>
@@ -421,7 +436,7 @@ export function Sidebar({
 
       {/* Search Notes */}
       <div className="px-3 pb-2">
-        <div className="relative flex items-center rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/20">
+        <div className="relative flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 transition-colors duration-150 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
           <Search className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" aria-hidden="true" />
           <input
             ref={searchInputRef}
@@ -432,7 +447,7 @@ export function Sidebar({
             aria-label="Search notes"
             className="w-full bg-transparent px-2 py-1.5 text-[12.5px] text-[var(--fg)] placeholder:text-[var(--fg-muted)]/70 focus:outline-none"
           />
-          {searchQuery && (
+          {searchQuery ? (
             <button
               type="button"
               onClick={() => onSearchChange('')}
@@ -441,6 +456,14 @@ export function Sidebar({
             >
               <X className="h-3 w-3" aria-hidden="true" />
             </button>
+          ) : (
+            <kbd
+              aria-hidden="true"
+              title="Search notes shortcut"
+              className="pointer-events-none mr-0.5 shrink-0 rounded border border-[var(--border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-muted)]"
+            >
+              {formatShortcutLabel(searchShortcut)}
+            </kbd>
           )}
         </div>
       </div>
@@ -480,6 +503,12 @@ export function Sidebar({
       )}
 
       {/* Notes List */}
+      <p
+        className="px-4 pb-1 pt-2 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--fg-muted)]"
+        aria-hidden="true"
+      >
+        {isSearching ? 'Results' : 'Notes'}
+      </p>
       <div className="flex-1 overflow-y-auto px-2 py-1" role="list" aria-label="Notes">
         {filteredTabs.length === 0 ? (
           <div className="px-3 py-8 text-center">

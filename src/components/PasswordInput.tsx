@@ -18,21 +18,21 @@ export function PasswordInput({
 
   return (
     <div>
-      <label htmlFor={id} className="block text-[13px] font-medium text-[var(--fg)]">
+      <label htmlFor={id} className="block font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-[var(--fg-muted)]">
         {label}
       </label>
-      <div className="relative mt-1.5">
+      <div className="relative mt-2">
         <input
           id={id}
           type={visible ? 'text' : 'password'}
-          className={`w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 pr-10 text-base text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 transition-colors duration-150 focus-visible:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/25 sm:text-[13.5px] ${className}`}
+          className={`w-full min-h-[46px] rounded-[9px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-2 pr-11 font-mono text-base text-[var(--fg)] placeholder:text-[var(--fg-muted)]/60 transition-colors duration-150 focus-visible:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-soft)] sm:text-[14px] ${className}`}
           {...rest}
         />
         <button
           type="button"
           onClick={() => setVisible((v) => !v)}
           aria-label={visible ? 'Hide password' : 'Show password'}
-          className="cursor-pointer absolute inset-y-0 right-1 my-auto flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          className="cursor-pointer absolute inset-y-0 right-1.5 my-auto flex h-9 w-9 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
         >
           {visible ? (
             <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />

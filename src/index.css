@@ -1,58 +1,90 @@
 @import "tailwindcss";
+@import "./landing.css";
 
-@theme {
-  --font-sans: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-  --font-serif: "New York", "Iowan Old Style", Georgia, serif;
-  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace;
+/* Self-hosted, SIL OFL fonts. Served from /fonts (same origin). */
+@font-face {
+  font-family: "Inter Tight";
+  src: url("/fonts/inter-tight-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/instrument-serif-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-var.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
 }
 
+@theme {
+  --font-sans: "Inter Tight", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace;
+}
+
+/* Light theme: warm paper, ink text, darkened privacy green for AA. */
 :root {
-  --bg: #fcfcfd;
-  --sidebar: #f3f3f5;
-  --toolbar: #f8f8fa;
-  --surface: #ffffff;
-  --surface-hover: #ececf0;
-  --fg: #202124;
-  --fg-muted: #73757d;
-  --border: #e4e4e8;
-  --diagram-bg: #191b20;
-  --diagram-grid: #2a2e39;
-  --accent: #202124;
-  --accent-hover: #36383d;
-  --on-accent: #ffffff;
-  --accent-soft: rgba(32, 33, 36, 0.08);
-  --ok: #34865a;
-  --ok-soft: rgba(52, 134, 90, 0.11);
-  --warn: #b45309;
-  --warn-soft: rgba(180, 83, 9, 0.1);
-  --danger: #d93025;
-  --danger-soft: rgba(217, 48, 37, 0.1);
-  --shadow-popover: 0 8px 24px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --bg: #F3F0EA;
+  --sidebar: #ECE8E0;
+  --toolbar: #EFEBE4;
+  --surface: #FAF8F4;
+  --surface-hover: #E7E2D9;
+  --fg: #14120F;
+  --fg-muted: #5C5A54;
+  --border: rgba(20, 18, 15, 0.12);
+  --border-strong: rgba(20, 18, 15, 0.22);
+  --diagram-bg: #14161b;
+  --diagram-grid: #232733;
+  --accent: #177A4D;
+  --accent-hover: #126640;
+  --accent-bright: #1E8F5C;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(23, 122, 77, 0.10);
+  --accent-line: rgba(23, 122, 77, 0.28);
+  --ok: #177A4D;
+  --ok-soft: rgba(23, 122, 77, 0.12);
+  --warn: #8A5205;
+  --warn-soft: rgba(138, 82, 5, 0.10);
+  --danger: #B3261E;
+  --danger-soft: rgba(179, 38, 30, 0.10);
+  --shadow-popover: 0 8px 20px rgba(20, 18, 15, 0.10), 0 1px 2px rgba(20, 18, 15, 0.06);
   color-scheme: light;
 }
 
+/* Dark theme: graphite canvas, ivory text, privacy green accent. */
 .dark {
-  --bg: #19191b;
-  --sidebar: #202023;
-  --toolbar: #232326;
-  --surface: #232327;
-  --surface-hover: #2c2c31;
-  --fg: #ededef;
-  --fg-muted: #929298;
-  --border: #303034;
-  --diagram-bg: #14161b;
-  --diagram-grid: #232733;
-  --accent: #ededef;
-  --accent-hover: #d6d6da;
-  --on-accent: #19191b;
-  --accent-soft: rgba(237, 237, 239, 0.1);
-  --ok: #46a772;
-  --ok-soft: rgba(70, 167, 114, 0.14);
-  --warn: #f59e0b;
-  --warn-soft: rgba(245, 158, 11, 0.14);
-  --danger: #f2635c;
-  --danger-soft: rgba(242, 99, 92, 0.14);
-  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.25);
+  --bg: #141416;
+  --sidebar: #161619;
+  --toolbar: #161619;
+  --surface: #18181B;
+  --surface-hover: #1E1E22;
+  --fg: #F5F2EA;
+  --fg-muted: #9C9CA3;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --diagram-bg: #111114;
+  --diagram-grid: #232327;
+  --accent: #4ED18F;
+  --accent-hover: #6ADCA3;
+  --accent-bright: #4ED18F;
+  --on-accent: #08150E;
+  --accent-soft: rgba(78, 209, 143, 0.12);
+  --accent-line: rgba(78, 209, 143, 0.22);
+  --ok: #4ED18F;
+  --ok-soft: rgba(78, 209, 143, 0.14);
+  --warn: #F0B04E;
+  --warn-soft: rgba(240, 176, 78, 0.14);
+  --danger: #F2766E;
+  --danger-soft: rgba(242, 118, 110, 0.14);
+  --shadow-popover: 0 10px 24px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
   color-scheme: dark;
 }
 
@@ -67,7 +99,25 @@ body {
   color: var(--fg);
   font-family: var(--font-sans);
   font-size: 14px;
-  transition: background-color 150ms ease, color 150ms ease;
+  letter-spacing: -0.005em;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+/* Visible 2px accent focus ring with a 3px offset anywhere it is not custom-drawn. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Workspace chrome polish: mono metadata, crisp panels. */
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.status-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
 }
 
 .shadow-popover {
@@ -838,7 +888,7 @@ dialog::backdrop {
 @media (max-width: 767px) {
   html,
   body {
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   /* Prevent iOS Safari from zooming into form fields on focus. */

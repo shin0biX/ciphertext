@@ -144,7 +144,7 @@ export function SharedNoteView({
 
       {phase === 'error' && (
         <div className="flex flex-1 items-center justify-center px-4 py-16">
-          <div className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center shadow-sm">
+          <div className="w-full max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center shadow-sm">
             <ShieldAlert className="mx-auto h-7 w-7 text-[var(--danger)]" aria-hidden="true" />
             <h1 className="mt-3 text-[15px] font-semibold">Cannot open this note</h1>
             <p role="alert" className="mt-2 text-[12.5px] leading-relaxed text-[var(--fg-muted)]">
@@ -165,7 +165,7 @@ export function SharedNoteView({
         <div className="flex flex-1 items-center justify-center px-4 py-16">
           <form
             onSubmit={(e) => void handleUnlock(e)}
-            className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-sm"
+            className="w-full max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-sm"
           >
             <div className="flex items-center gap-2 text-[14px] font-semibold">
               <Lock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />

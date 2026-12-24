@@ -259,7 +259,7 @@ export function App() {
   if (routeSlug === '__INVALID__') {
     return (
       <div className="flex min-h-full flex-col items-center justify-center bg-[var(--bg)] px-4 text-center text-[var(--fg)]">
-        <div className="max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 shadow-sm">
+        <div className="max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 shadow-sm">
           <ShieldAlert className="mx-auto h-8 w-8 text-[var(--danger)]" aria-hidden="true" />
           <h1 className="mt-4 text-lg font-semibold">Invalid Pad URL</h1>
           <p className="mt-2 text-sm text-[var(--fg-muted)]">
@@ -291,7 +291,7 @@ export function App() {
   if (loadError) {
     return (
       <div className="flex min-h-full items-center justify-center bg-[var(--bg)] px-4 text-[var(--fg)]">
-        <div className="max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center shadow-sm">
+        <div className="max-w-sm rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center shadow-sm">
           <ShieldAlert className="mx-auto h-8 w-8 text-[var(--danger)]" aria-hidden="true" />
           <h1 className="mt-4 text-lg font-semibold">Connection Error</h1>
           <p className="mt-2 text-sm text-[var(--fg-muted)]">{loadError}</p>

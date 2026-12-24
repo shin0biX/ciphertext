@@ -2127,7 +2127,7 @@ export function PadWorkspace({
             </span>
 
             {/* Sync / Save Status Pill */}
-            <span className="hidden items-center gap-1.5 rounded-md px-2 py-0.5 text-[11.5px] text-[var(--fg-muted)] lg:inline-flex">
+            <span className="hidden items-center gap-1.5 rounded-md px-2 py-0.5 font-mono text-[10.5px] tracking-[0.02em] text-[var(--fg-muted)] lg:inline-flex">
               {!isOnline ? (
                 <>
                   <WifiOff className="h-3 w-3 text-[var(--warn)]" aria-hidden="true" />
@@ -2615,6 +2615,7 @@ export function PadWorkspace({
           width={sidebarWidth}
           searchQuery={searchQuery}
           searchInputRef={searchInputRef}
+          searchShortcut={shortcuts.searchNotes}
           onSearchChange={setSearchQuery}
           onSelectTab={setActiveTabId}
           onCreateTab={() => handleAddTab()}
@@ -2880,7 +2881,7 @@ export function PadWorkspace({
           )}
 
           {/* Subtle Bottom Status Bar */}
-          <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--toolbar)] px-3 text-[11.5px] text-[var(--fg-muted)] sm:px-4 pb-safe print:hidden">
+          <footer className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--toolbar)] px-3 font-mono text-[10.5px] tracking-[0.02em] text-[var(--fg-muted)] sm:px-4 pb-safe print:hidden">
             <div className="flex items-center gap-3 truncate">
               <span className="inline-flex items-center gap-1.5">
                 <span
