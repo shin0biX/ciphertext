@@ -30,7 +30,7 @@
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, Monaco, monospace;
 }
 
-/* Light theme: warm paper, ink text, darkened privacy green for AA. */
+/* Light theme: warm paper, ink text, deep ultramarine accent. */
 :root {
   --bg: #F3F0EA;
   --sidebar: #ECE8E0;
@@ -43,14 +43,14 @@
   --border-strong: rgba(20, 18, 15, 0.22);
   --diagram-bg: #14161b;
   --diagram-grid: #232733;
-  --accent: #177A4D;
-  --accent-hover: #126640;
-  --accent-bright: #1E8F5C;
+  --accent: #2447C9;
+  --accent-hover: #1B38A8;
+  --accent-bright: #2F55E0;
   --on-accent: #FFFFFF;
-  --accent-soft: rgba(23, 122, 77, 0.10);
-  --accent-line: rgba(23, 122, 77, 0.28);
-  --ok: #177A4D;
-  --ok-soft: rgba(23, 122, 77, 0.12);
+  --accent-soft: rgba(36, 71, 201, 0.10);
+  --accent-line: rgba(36, 71, 201, 0.28);
+  --ok: #2447C9;
+  --ok-soft: rgba(36, 71, 201, 0.12);
   --warn: #8A5205;
   --warn-soft: rgba(138, 82, 5, 0.10);
   --danger: #B3261E;
@@ -59,27 +59,27 @@
   color-scheme: light;
 }
 
-/* Dark theme: graphite canvas, ivory text, privacy green accent. */
+/* Dark theme: midnight navy canvas, cool ivory text, periwinkle accent. */
 .dark {
-  --bg: #141416;
-  --sidebar: #161619;
-  --toolbar: #161619;
-  --surface: #18181B;
-  --surface-hover: #1E1E22;
-  --fg: #F5F2EA;
-  --fg-muted: #9C9CA3;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --diagram-bg: #111114;
-  --diagram-grid: #232327;
-  --accent: #4ED18F;
-  --accent-hover: #6ADCA3;
-  --accent-bright: #4ED18F;
-  --on-accent: #08150E;
-  --accent-soft: rgba(78, 209, 143, 0.12);
-  --accent-line: rgba(78, 209, 143, 0.22);
-  --ok: #4ED18F;
-  --ok-soft: rgba(78, 209, 143, 0.14);
+  --bg: #0B1020;
+  --sidebar: #0E1426;
+  --toolbar: #0E1426;
+  --surface: #121A30;
+  --surface-hover: #182242;
+  --fg: #F2F4FA;
+  --fg-muted: #9AA3BF;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --diagram-bg: #090D1A;
+  --diagram-grid: #1B2545;
+  --accent: #7C93FF;
+  --accent-hover: #96A8FF;
+  --accent-bright: #8FA3FF;
+  --on-accent: #081026;
+  --accent-soft: rgba(124, 147, 255, 0.14);
+  --accent-line: rgba(124, 147, 255, 0.28);
+  --ok: #7C93FF;
+  --ok-soft: rgba(124, 147, 255, 0.16);
   --warn: #F0B04E;
   --warn-soft: rgba(240, 176, 78, 0.14);
   --danger: #F2766E;
